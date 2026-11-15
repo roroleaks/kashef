@@ -18,11 +18,10 @@ import {
   ChevronUp,
   Sparkles,
   BookOpen,
-  ArrowRight,
   ShieldCheck,
   FileCheck2,
 } from 'lucide-react';
-import type { DetectionResult, SignalEvidence } from '@/lib/detectors/types';
+import type { DetectionResult } from '@/lib/detectors/types';
 
 type TabType = 'upload' | 'url' | 'paste';
 type ParagraphFilter = 'all' | 'ai' | 'mixed' | 'human';
