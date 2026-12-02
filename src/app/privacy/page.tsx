@@ -1,101 +1,64 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
-import { ArrowLeft, Shield, Lock, Trash2, EyeOff } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: 'Privacy — Kashef',
+  description: 'What happens to the documents and text you analyse with Kashef.',
+};
 
 export default function PrivacyPage() {
   return (
-    <div className="flex flex-col min-h-screen bg-[var(--color-bg)]">
+    <div className="flex flex-col min-h-screen">
       <Header />
+      <main id="main" className="flex-1 container py-8 w-full max-w-3xl">
+        <Link href="/" className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--color-primary)] hover:underline mb-5">
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back to Kashef
+        </Link>
 
-      <main className="flex-1 max-w-4xl mx-auto px-4 sm:px-6 py-8 w-full">
-        <div className="mb-6">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-primary)] hover:underline transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Kashef Analysis</span>
-          </Link>
-        </div>
+        <article className="card space-y-6 text-[15px] leading-relaxed text-[var(--color-text)]">
+          <header>
+            <h1 className="text-2xl font-extrabold tracking-tight">Privacy</h1>
+            <p className="mt-2 text-[var(--color-text-muted)]">In short: what you analyse is processed in memory and then discarded. Kashef has no database, no accounts and no analytics.</p>
+          </header>
 
-        <article className="card p-6 sm:p-8 space-y-6">
-          <div className="flex items-center gap-3 border-b border-[var(--color-border)] pb-4 mb-6">
-            <div className="w-10 h-10 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center">
-              <Shield className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="pill border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-muted)] text-[11px]">
-                Privacy Policy
-              </span>
-              <h1 className="text-xl font-bold text-[var(--color-text)] mt-1">
-                Data Privacy & Ephemeral Processing Commitment
-              </h1>
-            </div>
-          </div>
-
-          <div className="space-y-6 text-sm text-[var(--color-text-muted)] leading-relaxed">
-            <p className="text-[var(--color-text)]">
-              Kashef is built by Dr. Raouf Roshdy with an uncompromising commitment to document privacy, academic confidentiality, and data minimization.
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold">Your documents and text</h2>
+            <p>
+              Uploaded files (.docx, .pdf), text you paste and articles fetched from a URL are processed in the server’s memory only. Kashef does not write them to disk, store them in a database, or include them in its logs. Once the result has been sent to your browser, the server keeps nothing.
             </p>
+            <p>The result you see, including the downloadable JSON report, stays in your browser. The JSON report contains the text you analysed.</p>
+          </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 my-6">
-              <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)]">
-                <div className="w-8 h-8 rounded-lg bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center mb-2">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-[var(--color-text)] text-xs mb-1">In-Memory Only</h3>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  All uploaded documents (.docx, .pdf), fetched URLs, and pasted texts are processed exclusively in transient server memory.
-                </p>
-              </div>
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold">How the analysis runs</h2>
+            <p>
+              By default, all analysis happens inside Kashef’s own server code. Your text is not sent to any AI company or other third party.
+            </p>
+            <p>
+              The server operator can optionally enable an “LLM second opinion” by configuring a Google Gemini or OpenAI-compatible API key. When that is enabled, up to the first 24,000 characters of the text are also sent to that provider. How long the provider keeps it, and whether it may be used for training, then depends on the provider’s terms for that account. Results produced this way say “Includes an LLM second opinion”.
+            </p>
+          </section>
 
-              <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)]">
-                <div className="w-8 h-8 rounded-lg bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center mb-2">
-                  <Trash2 className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-[var(--color-text)] text-xs mb-1">Immediate Discard</h3>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Once analysis signals and the response payload are delivered to your browser session, memory buffers are immediately garbage collected and destroyed.
-                </p>
-              </div>
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold">Technical data</h2>
+            <p>
+              To limit abuse, Kashef keeps your IP address in memory for up to one minute to count requests (20 per minute). The hosting provider (Vercel) records standard request logs — such as IP address, time and page requested — but not the content you submit.
+            </p>
+            <p>Your light/dark theme choice is saved in your browser’s local storage. Kashef sets no cookies.</p>
+          </section>
 
-              <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)]">
-                <div className="w-8 h-8 rounded-lg bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center mb-2">
-                  <EyeOff className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-[var(--color-text)] text-xs mb-1">No Model Training</h3>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Your submitted materials are never saved to persistent disks, database tables, analytics trackers, or used to train any AI models.
-                </p>
-              </div>
-            </div>
-
-            <section className="space-y-2">
-              <h2 className="text-base font-bold text-[var(--color-text)]">1. Data Storage & Retention</h2>
-              <p>
-                We do not operate any persistent document store, database, or cloud cache for user-submitted content. No logs contain the full text or identifiable excerpts of your files.
-              </p>
-            </section>
-
-            <section className="space-y-2">
-              <h2 className="text-base font-bold text-[var(--color-text)]">2. Detection Engine Architecture & External Model Calls</h2>
-              <p>
-                Kashef operates by default via Engine A, which performs purely in-process deterministic statistical stylometry with zero external API calls. When server administrators configure Engine B by providing enterprise API credentials (Google Gemini or OpenAI), requests are dispatched strictly server-side using zero-data-retention endpoints with temporary in-memory payloads. Uploaded documents and extracted texts are never retained on disk, logged, or utilized to train artificial intelligence models.
-              </p>
-            </section>
-
-            <section className="space-y-2">
-              <h2 className="text-base font-bold text-[var(--color-text)]">3. SSRF Protection for URL Ingestion</h2>
-              <p>
-                When an article URL is analyzed, our server fetches the target content via a hardened proxy that validates destination hostnames and blocks private, internal, or loopback network addresses (including 127.0.0.1, 10.0.0.0/8, 192.168.0.0/16, and cloud metadata services).
-              </p>
-            </section>
-          </div>
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold">Web addresses you submit</h2>
+            <p>
+              When you analyse a URL, Kashef’s server fetches that page. It refuses addresses that point at private or internal networks, follows at most 3 redirects, and gives up after 8 seconds or 10 MB.
+            </p>
+          </section>
         </article>
       </main>
-
       <Footer />
     </div>
   );

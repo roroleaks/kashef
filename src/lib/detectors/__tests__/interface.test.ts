@@ -1,112 +1,38 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
-  registerEngine,
-  getDetector,
-  listEngines,
   analyze,
   splitParagraphs,
   splitSentences,
   combineResults,
-  DetectorEngine,
   DetectionResult,
   DetectionResultSchema,
 } from '../index';
 
-describe('Step 2: Detector Interface Contract & Zod Validation', () => {
-  const mockEngine: DetectorEngine = {
-    id: 'mock-engine',
-    name: 'Mock Test Engine',
-    description: 'A mock engine for interface compliance testing',
-    analyze: async (text: string): Promise<DetectionResult> => {
-      const paragraphs = splitParagraphs(text);
-      const result: DetectionResult = {
-        score: [0.6, 0.75],
-        label: 'Mixed / uncertain',
-        confidence: 0.85,
-        evidence: [
-          {
-            name: 'mock_signal',
-            value: 0.72,
-            direction: 'ai',
-            reason: 'Mock evidence indicator for contract validation',
-            benchmark: '> 0.65 suggests AI influence',
-            provisionalScore: 0.7,
-          },
-        ],
-        paragraphs: paragraphs.map((p) => ({
-          text: p.text,
-          index: p.index,
-          wordCount: p.wordCount,
-          score: [0.55, 0.7] as [number, number],
-          label: 'Mixed / uncertain',
-          signals: [],
-        })),
-        limitations: ['Mock evaluation solely for test harness verification.'],
-        engineId: 'mock-engine',
-        timestamp: new Date().toISOString(),
-      };
-      return DetectionResultSchema.parse(result);
-    },
-  };
+const PARA_1 =
+  'The committee met on a wet Tuesday in March, and nobody had brought the minutes. Somebody suggested we reconstruct them from memory, which went about as well as you would expect. Half the room remembered a vote on the budget; the other half swore it had been postponed until the spring meeting, when the treasurer would be back from her trip. In the end we agreed to disagree and moved on to the question of the leaking roof, which at least everyone could see.';
+const PARA_2 =
+  'Fixing the roof turned out to be simpler than fixing the minutes. A local builder came round on Thursday, climbed up with a torch, and pointed out three slipped tiles and a gutter packed with leaves. He quoted a modest sum, said he could do it the following week, and asked whether we wanted the moss scraped off while he was up there. We did. The treasurer, reached by phone, approved the spend in about forty seconds, which may be a club record.';
 
-  beforeEach(() => {
-    registerEngine(mockEngine);
-  });
-
-  it('registers and retrieves modular detector engines by id', () => {
-    const detector = getDetector('mock-engine');
-    expect(detector).toBeDefined();
-    expect(detector.id).toBe('mock-engine');
-    expect(detector.name).toBe('Mock Test Engine');
-  });
-
-  it('lists registered engines correctly', () => {
-    const list = listEngines();
-    expect(list.some((e) => e.id === 'mock-engine')).toBe(true);
-  });
-
-  it('executes analyze(text) returning contract shape validated by Zod', async () => {
-    const sampleText =
-      'First paragraph discussing clinical AI models.\n\nSecond paragraph evaluating diagnostic accuracy.';
-    const result = await analyze(sampleText, 'mock-engine');
-
-    // Schema validation
+describe('Detector interface contract', () => {
+  it('analyze(text) returns a Zod-valid result with a coherent shape', async () => {
+    const text = `${PARA_1}\n\n${PARA_2}\n\n${PARA_1}`;
+    const result = await analyze(text);
     expect(() => DetectionResultSchema.parse(result)).not.toThrow();
-
-    // 0.0 - 1.0 probability score range
-    expect(Array.isArray(result.score)).toBe(true);
-    expect(result.score.length).toBe(2);
     expect(result.score[0]).toBeGreaterThanOrEqual(0);
     expect(result.score[1]).toBeLessThanOrEqual(1);
     expect(result.score[0]).toBeLessThanOrEqual(result.score[1]);
-
-    // Label and confidence
-    expect([
-      'Likely human',
-      'Mixed / uncertain',
-      'Likely AI-assisted',
-      'Insufficient evidence',
-    ]).toContain(result.label);
+    expect(['Likely human', 'Mixed / uncertain', 'Likely AI-assisted']).toContain(result.label);
     expect(result.confidence).toBeGreaterThanOrEqual(0);
     expect(result.confidence).toBeLessThanOrEqual(1);
-
-    // Evidence array
-    expect(Array.isArray(result.evidence)).toBe(true);
-    expect(result.evidence.length).toBeGreaterThan(0);
-    expect(result.evidence[0]).toHaveProperty('name');
-    expect(result.evidence[0]).toHaveProperty('value');
-    expect(result.evidence[0]).toHaveProperty('direction');
-    expect(result.evidence[0]).toHaveProperty('reason');
-
-    // Paragraph breakdown
-    expect(Array.isArray(result.paragraphs)).toBe(true);
-    expect(result.paragraphs.length).toBe(2);
-    expect(result.paragraphs[0]).toHaveProperty('score');
-    expect(result.paragraphs[0]).toHaveProperty('signals');
-
-    // Limitations array
-    expect(Array.isArray(result.limitations)).toBe(true);
+    expect(result.evidence.length).toBe(14);
+    expect(result.paragraphs.length).toBe(3);
     expect(result.limitations.length).toBeGreaterThan(0);
+    expect(result.engineId).toBe('engine-a-statistical');
+  });
+
+  it('analyze(text, "statistical") uses Engine A only', async () => {
+    const result = await analyze(`${PARA_1}\n\n${PARA_2}\n\n${PARA_1}`, 'statistical');
+    expect(result.engineId).toBe('engine-a-statistical');
   });
 
   it('accurately segments paragraphs preserving order and indices', () => {
@@ -212,140 +138,77 @@ describe('Step 2: Multi-Engine Combiner & Range Widening', () => {
     timestamp: new Date().toISOString(),
   };
 
-  it('returns unified consensus range when engines agree', () => {
+  it('keeps the primary verdict and range when engines agree', () => {
     const combined = combineResults([concordantResultA, concordantResultB]);
     expect(() => DetectionResultSchema.parse(combined)).not.toThrow();
-
-    expect(combined.score[0]).toBe(0.7);
-    expect(combined.score[1]).toBe(0.88);
     expect(combined.label).toBe('Likely AI-assisted');
-    expect(combined.confidence).toBeGreaterThan(0.7);
+    expect(combined.score).toEqual([0.7, 0.85]);
+    expect(combined.confidence).toBe(0.8);
     expect(combined.evidence.length).toBe(2);
-    expect(combined.limitations.length).toBe(2);
+    expect(combined.limitations).toEqual(['Statistical heuristic limitation.', 'Model classifier limitation.']);
+    expect(combined.engineId).toBe('ensemble(engine-a+engine-b)');
   });
 
-  it('widens the score range and penalizes confidence when engines disagree', () => {
+  it('downgrades to Mixed, widens the range and lowers confidence when engines contradict', () => {
     const combined = combineResults([divergentResultHuman, concordantResultA]);
-    expect(() => DetectionResultSchema.parse(combined)).not.toThrow();
-
-    // Range must widen to encompass both extremes: [0.15, 0.85]
-    expect(combined.score[0]).toBe(0.15);
-    expect(combined.score[1]).toBe(0.85);
-
-    // Label must transition to 'Mixed / uncertain'
+    expect(combined.score).toEqual([0.15, 0.85]);
     expect(combined.label).toBe('Mixed / uncertain');
-
-    // Confidence must be penalized due to inter-model disagreement
-    expect(combined.confidence).toBeLessThan(concordantResultA.confidence);
-
-    // Limitations must include engine disagreement warning
-    expect(
-      combined.limitations.some((lim) => lim.includes('Engine disagreement'))
-    ).toBe(true);
+    expect(combined.confidence).toBeLessThan(divergentResultHuman.confidence);
+    expect(combined.limitations.some((lim) => lim.includes('The engines disagree'))).toBe(true);
   });
 
-  it('merges paragraph breakdowns preserving paragraph indices', () => {
+  it('never lets a second opinion turn a human verdict into an AI accusation', () => {
+    const combined = combineResults([divergentResultHuman, concordantResultB]);
+    expect(combined.label).not.toBe('Likely AI-assisted');
+  });
+
+  it('does not upgrade a Mixed primary verdict on the strength of a second opinion', () => {
+    const mixedPrimary: DetectionResult = { ...concordantResultA, label: 'Mixed / uncertain', score: [0.45, 0.6] };
+    const combined = combineResults([mixedPrimary, concordantResultB]);
+    expect(combined.label).toBe('Mixed / uncertain');
+    expect(combined.score).toEqual([0.45, 0.6]);
+  });
+
+  it('uses paragraph analysis from the primary engine', () => {
     const combined = combineResults([divergentResultHuman, concordantResultA]);
-    expect(combined.paragraphs.length).toBe(1);
-    expect(combined.paragraphs[0].index).toBe(0);
-    expect(combined.paragraphs[0].score[0]).toBe(0.15);
-    expect(combined.paragraphs[0].score[1]).toBe(0.8);
-    expect(combined.paragraphs[0].label).toBe('Mixed / uncertain');
+    expect(combined.paragraphs).toEqual(divergentResultHuman.paragraphs);
   });
 
-  // GROUP E: Combiner Edge Case Fixes
-  it('E1: does not collapse confident engine output when another engine returns Insufficient evidence', () => {
+  it('E1: ignores an engine that returned Insufficient evidence, with a note', () => {
     const insufficientResult: DetectionResult = {
       score: [0.0, 1.0],
       label: 'Insufficient evidence',
-      confidence: 0.1,
-      evidence: [
-        {
-          name: 'document_length',
-          value: 40,
-          direction: 'neutral',
-          reason: 'Document contains only 40 words.',
-        },
-      ],
+      confidence: 0,
+      evidence: [{ name: 'document_length', value: 40, direction: 'neutral', reason: 'Document contains only 40 words.' }],
       paragraphs: [],
       limitations: ['Document is too short.'],
       engineId: 'engine-c-short',
       timestamp: new Date().toISOString(),
     };
-
     const combined = combineResults([insufficientResult, concordantResultA]);
-    expect(() => DetectionResultSchema.parse(combined)).not.toThrow();
-
-    // The confident AI verdict must NOT be discarded
     expect(combined.label).toBe('Likely AI-assisted');
-    expect(combined.score[0]).toBe(0.7);
-    expect(combined.score[1]).toBe(0.85);
-
-    // Limitation note should mention that 1 engine was excluded
-    expect(
-      combined.limitations.some((lim) =>
-        lim.includes('returned insufficient evidence and were excluded')
-      )
-    ).toBe(true);
+    expect(combined.score).toEqual([0.7, 0.85]);
+    expect(combined.limitations.some((lim) => lim.includes('could not produce an estimate'))).toBe(true);
+    expect(combined.limitations).toContain('Document is too short.');
+    // Only contributing engines are named in engineId.
+    expect(combined.engineId).toBe('engine-a');
   });
 
-  it('E2: adds limitation warning when engines produce differing paragraph segmentations', () => {
-    const multiParaResult: DetectionResult = {
-      ...concordantResultB,
-      paragraphs: [
-        concordantResultB.paragraphs[0],
-        {
-          text: 'Second paragraph.',
-          index: 1,
-          wordCount: 20,
-          score: [0.7, 0.85],
-          label: 'Likely AI-assisted',
-          signals: [],
-        },
-        {
-          text: 'Third paragraph.',
-          index: 2,
-          wordCount: 22,
-          score: [0.7, 0.85],
-          label: 'Likely AI-assisted',
-          signals: [],
-        },
-      ],
-    };
-
-    const combined = combineResults([concordantResultA, multiParaResult]);
-    expect(
-      combined.limitations.some((lim) =>
-        lim.includes('Engines produced different paragraph segmentations')
-      )
-    ).toBe(true);
+  it('returns Insufficient evidence when every engine is insufficient', () => {
+    const a: DetectionResult = { ...concordantResultA, label: 'Insufficient evidence', score: [0, 1] };
+    const b: DetectionResult = { ...concordantResultB, label: 'Insufficient evidence', score: [0, 1] };
+    expect(combineResults([a, b]).label).toBe('Insufficient evidence');
   });
 
-  it('E3: preserves signal evidence across distinct engines with same signal name', () => {
+  it('E3: preserves evidence from distinct engines with the same signal name', () => {
     const engineARep: DetectionResult = {
       ...concordantResultA,
-      evidence: [
-        {
-          name: 'ngram_repetition',
-          value: 0.15,
-          direction: 'ai',
-          reason: 'Elevated 3-gram repetition from Engine A',
-        },
-      ],
+      evidence: [{ name: 'ngram_repetition', value: 0.15, direction: 'ai', reason: 'Engine A' }],
     };
     const engineBRep: DetectionResult = {
       ...concordantResultB,
-      evidence: [
-        {
-          name: 'ngram_repetition',
-          value: 0.08,
-          direction: 'ai',
-          reason: 'Moderate repetition from Engine B',
-        },
-      ],
+      evidence: [{ name: 'ngram_repetition', value: 0.08, direction: 'ai', reason: 'Engine B' }],
     };
-
-    const combined = combineResults([engineARep, engineBRep]);
-    expect(combined.evidence.length).toBe(2);
+    expect(combineResults([engineARep, engineBRep]).evidence.length).toBe(2);
   });
 });

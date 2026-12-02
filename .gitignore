@@ -32,3 +32,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Calibration working files (corpora are downloaded, not committed)
+.calibration/

@@ -182,8 +182,9 @@ describe('Phase 1.4: Document Fixture Extraction (.docx & .pdf)', () => {
     const text = await extractFromDocx(buffer);
 
     expect(text).toContain('Antihypertensive');
+    // 60 whitespace-separated tokens, 8 of which are bare numbers (not counted as words).
     const words = countWords(text);
-    expect(words).toBe(60);
+    expect(words).toBe(52);
   });
 
   it('successfully extracts text and computes word count from text-layer sample.pdf fixture', async () => {
@@ -259,12 +260,27 @@ describe('Phase 1.4: Word Count & Language Detection (franc-min)', () => {
     expect(countWords(sample)).toBe(10);
   });
 
+  it('does not count bare numbers or punctuation runs as words', () => {
+    expect(countWords('1 2 3 !!! ??? -- 42.5')).toBe(0);
+    expect(countWords("It's 2026 and the A1 model isn't new.")).toBe(7);
+  });
+
+  it('refuses non-English text instead of scoring it', () => {
+    const fr =
+      "L'intelligence artificielle transforme la recherche scientifique et la pratique professionnelle dans de nombreux domaines, mais elle soulève aussi des questions importantes. ";
+    const result = validateExtractedText(fr.repeat(14));
+    expect(result.valid).toBe(false);
+    expect(result.code).toBe('UNSUPPORTED_LANGUAGE');
+    expect(result.language).toBe('fra');
+  });
+
   it('rejects inputs below the 250-word threshold with clear message', () => {
     const shortText = 'Evaluating medical literature across multiple clinical trials. '.repeat(4);
     const result = validateExtractedText(shortText);
     expect(result.valid).toBe(false);
     expect(result.wordCount).toBeLessThan(MIN_WORD_COUNT);
-    expect(result.message).toContain('minimum of 250 words');
+    expect(result.code).toBe('INSUFFICIENT_TEXT');
+    expect(result.message).toContain('at least 250 words');
   });
 
   it('accepts documents with 250 or more words', () => {
@@ -277,7 +293,7 @@ describe('Phase 1.4: Word Count & Language Detection (franc-min)', () => {
     expect(result.isEnglish).toBe(true);
   });
 
-  it('uses franc-min to identify English and warn on unsupported languages', () => {
+  it('uses franc-min to identify English and non-English text', () => {
     const enText =
       'This study evaluates the performance and safety of autonomous clinical decision support algorithms across diverse patient populations in multicenter hospitals.';
     const enDetect = detectLanguage(enText);

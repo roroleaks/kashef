@@ -12,14 +12,7 @@ import { NextRequest } from 'next/server';
  *   swap this memory store with an external centralized cache (e.g. Upstash Redis) or enforce
  *   rate limiting at the API gateway / reverse proxy edge (e.g. Cloudflare, AWS WAF, NGINX).
  *
- * CLIENT IP & PROXY TRUST:
- * - `getClientIp()` inspects headers in order:
- *   1. Cloudflare / Edge headers: `cf-connecting-ip`
- *   2. Forwarded proxy headers: `x-real-ip`
- *   3. `x-forwarded-for` (leftmost IP)
- * - Security notice on X-Forwarded-For: Unless Kashef is deployed behind a reverse proxy that
- *   sanitizes/overwrites client headers, raw X-Forwarded-For headers can be spoofed by clients.
- *   In direct-to-internet deployments, reverse proxies MUST be configured to strip untrusted headers.
+ * CLIENT IP & PROXY TRUST: see getClientIp() below.
  */
 
 interface RateLimitRecord {
@@ -116,35 +109,34 @@ export class MemoryRateLimiter {
 }
 
 /**
- * Extracts and sanitizes the client IP address from request headers.
- * Respects KASHEF_TRUST_PROXY_HEADERS environment variable (defaults to true for backward compatibility).
- * When KASHEF_TRUST_PROXY_HEADERS='false', proxy forwarding headers are ignored to prevent header-spoofing
- * or proxy misconfigurations in direct socket deployments.
+ * Extracts the client IP address used as the rate-limit key.
+ *
+ * Header trust model (only headers that the hosting platform overwrites can be trusted;
+ * any header a client can set freely would let it pick a fresh rate-limit bucket per request):
+ *   1. KASHEF_CLIENT_IP_HEADER (optional): an explicit header to trust, e.g. `cf-connecting-ip`
+ *      when Kashef sits behind Cloudflare. Only set this if the edge strips client-supplied copies.
+ *   2. `x-real-ip`: overwritten by Vercel and typical nginx setups.
+ *   3. `x-forwarded-for` (leftmost entry): overwritten by Vercel.
+ * `cf-connecting-ip` is NOT trusted by default: on platforms other than Cloudflare it is a plain
+ * client-controlled header (verified bypass on the Vercel deployment during the Dec 2026 audit).
+ *
+ * KASHEF_TRUST_PROXY_HEADERS='false' ignores all forwarding headers (direct socket deployments).
  */
 export function getClientIp(req: NextRequest): string {
   const trustProxy = process.env.KASHEF_TRUST_PROXY_HEADERS !== 'false';
 
   if (trustProxy) {
-    // 1. Cloudflare / Edge header
-    const cfIp = req.headers.get('cf-connecting-ip');
-    if (cfIp && cfIp.trim().length > 0) {
-      return cfIp.trim();
+    const explicitHeader = process.env.KASHEF_CLIENT_IP_HEADER?.trim().toLowerCase();
+    if (explicitHeader) {
+      const value = req.headers.get(explicitHeader)?.split(',')[0]?.trim();
+      if (value) return value;
     }
 
-    // 2. Standard single-proxy header
-    const realIp = req.headers.get('x-real-ip');
-    if (realIp && realIp.trim().length > 0) {
-      return realIp.trim();
-    }
+    const realIp = req.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
 
-    // 3. Multi-proxy forwarded header (leftmost IP is origin client)
-    const forwardedFor = req.headers.get('x-forwarded-for');
-    if (forwardedFor && forwardedFor.trim().length > 0) {
-      const firstIp = forwardedFor.split(',')[0].trim();
-      if (firstIp.length > 0) {
-        return firstIp;
-      }
-    }
+    const firstForwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+    if (firstForwarded) return firstForwarded;
   }
 
   // Fallback for local development or direct socket connections

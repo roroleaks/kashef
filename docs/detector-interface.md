@@ -47,32 +47,26 @@ export interface ParagraphAnalysis {
 
 ## 2. Orchestration & Utilities
 
-* **Registry & Orchestration (`src/lib/detectors/index.ts`)**:
-  * `registerEngine(engine: DetectorEngine)`: Registers interchangeable engine modules.
-  * `getDetector(engineId?: string)`: Resolves engine by ID with fallback to the default engine.
-  * `analyze(text: string, engineId?: string)`: Main execution facade adhering strictly to `analyze(text) -> DetectionResult`.
+* **Entry point (`src/lib/detectors/index.ts`)**:
+  * `analyze(text, engineId?)`: `statistical` / `engine-a-statistical` runs Engine A only. Anything else (including `combined`, `llm`, or no choice) runs Engine A as the primary verdict plus Engine B as a second opinion when an LLM key is configured. Engine B is never used on its own. Unknown engine ids are rejected with HTTP 400 by the API layer (`src/lib/api/request.ts`).
+  * `activeEngines()`: which engines are active on this server.
+* **Combiner (`src/lib/detectors/combiner.ts`)**: the first decisive result is primary; second opinions can only downgrade a contradicting verdict to "Mixed / uncertain" (wider range, lower confidence). `engineId` names only the engines that actually contributed.
 * **Segmentation Utilities (`src/lib/detectors/utils.ts`)**:
-  * `splitParagraphs(text)`: Preserves original paragraph ordering, whitespace integrity, and word counts.
-  * `splitSentences(text)`: Segments sentences while safeguarding scholarly, medical, and title abbreviations (e.g. `Dr.`, `Prof.`, `vs.`, `e.g.`, `i.e.`, `approx.`, `R. Roshdy`).
+  * `splitParagraphs(text)`: preserves paragraph order and word counts.
+  * `splitSentences(text)`: segments sentences while protecting abbreviations (`Dr.`, `Prof.`, `vs.`, `e.g.`, `i.e.`, `approx.`, initials).
+  * `features.ts › segmentSentences(text)`: additionally treats line breaks (headings, list items) as sentence boundaries.
 
 ---
 
-## 3. Verification & Test Summary
+## 3. Field semantics
 
-* **Unit Tests**: `vitest run src/lib/detectors/__tests__/interface.test.ts`
-  * Interface contract compliance verified.
-  * Engine registration and retrieval verified.
-  * Score range structure (`[low, high]`) verified.
-  * Paragraph segmentation and sentence abbreviation protection verified.
-* **Overall Vitest Suite**: 60 / 60 tests passing across pipeline, interface, engine-a, engine-b, and evaluation suites.
-* **Typecheck**: `tsc --noEmit` exited with 0 errors.
-* **Lint**: `eslint .` exited with 0 errors.
-* **Build**: `next build` compiled successfully.
+* `score`: AI-likelihood range [low, high] — the 10th–90th percentile of scores over 30 resampled versions of the text (random 80% of sentences). Not a literal probability that a specific text is AI-written; see `docs/detectors.md` for measured error rates.
+* `confidence`: **stability** — the share of resampled versions that reached the same label (0–1).
+* `evidence[]`: one entry per feature, most informative first, with `benchmark` giving the typical (25th–75th percentile) human and AI ranges.
+* `limitations[]`: always includes the measured accuracy and known weaknesses.
 
 ---
 
-## 4. Detection Engines Registered
+## 4. Tests
 
-* `engine-a-statistical`: Heuristic stylometry (sentence-length variance, MATTR lexical diversity, hapax rate, n-gram repetition, punctuation diversity, function-word density).
-* `engine-b-llm`: Server-side LLM zero-retention classifier (semantic predictability, rhetorical markers, authorial voice).
-* `combiner`: Multi-engine consensus and score envelope range widening.
+`npm test` runs the interface, combiner, Engine A (including TypeScript/scikit-learn parity and regression samples), Engine B (mocked providers and every failure mode), request-limit, rate-limit and pipeline suites.

@@ -7,7 +7,6 @@
   --color-primary-dark: #144a70;
   --color-primary-light: #e8f1f8;
   --color-accent: #d4a017;
-  --color-accent-dark: #b88a12;
   --color-bg: #fafbfc;
   --color-surface: #ffffff;
   --color-text: #1d2328;
@@ -15,27 +14,18 @@
   --color-border: #e1e8ed;
   --color-border-focus: #1a5c8a;
 
-  /* Tiered Classification Colors (WCAG AA Compliant) */
-  /* Tier 1: Likely Human */
+  /* Verdict tiers (WCAG AA verified in pipeline.test.ts) */
   --color-ai-human: #15803d;
   --color-ai-human-bg: #ecfdf5;
   --color-ai-human-border: #86efac;
-
-  /* Tier 2: Mixed / Uncertain */
   --color-ai-mixed: #b45309;
   --color-ai-mixed-bg: #fef3c7;
   --color-ai-mixed-border: #fde68a;
-
-  /* Tier 3: Distinct High AI Tier (Crimson / Ruby) */
   --color-ai-high: #b91c1c;
   --color-ai-high-bg: #fef2f2;
   --color-ai-high-border: #fecaca;
-  
+
   --shadow-sm: 0 1px 2px rgba(29, 35, 40, 0.06);
-  --shadow-md: 0 4px 12px rgba(29, 35, 40, 0.08);
-  --shadow-lg: 0 8px 24px rgba(29, 35, 40, 0.1);
-  --radius-sm: 6px;
-  --radius-md: 10px;
   --radius-lg: 16px;
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --max-width: 1100px;
@@ -44,9 +34,8 @@
 .dark {
   --color-primary: #4da8da;
   --color-primary-dark: #3a9bd8;
-  --color-primary-light: #1e3a4d;
+  --color-primary-light: #162f40;
   --color-accent: #e8c547;
-  --color-accent-dark: #d4b03a;
   --color-bg: #0f1720;
   --color-surface: #172030;
   --color-text: #e8edf2;
@@ -54,25 +43,23 @@
   --color-border: #2a3d4f;
   --color-border-focus: #4da8da;
 
-  /* Tiered Classification Colors (Dark Mode WCAG AA) */
   --color-ai-human: #4ade80;
   --color-ai-human-bg: #072a18;
   --color-ai-human-border: #14532d;
-
   --color-ai-mixed: #fbbf24;
   --color-ai-mixed-bg: #2e1d05;
   --color-ai-mixed-border: #78350f;
-
   --color-ai-high: #f87171;
   --color-ai-high-bg: #320f13;
   --color-ai-high-border: #991b1b;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -81,12 +68,16 @@ body {
   background-color: var(--color-bg);
   color: var(--color-text);
   line-height: 1.6;
-  min-height: 100vh;
   -webkit-font-smoothing: antialiased;
 }
 
 button {
   touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
 }
 
 .visually-hidden {
@@ -101,7 +92,6 @@ button {
   border: 0;
 }
 
-/* Header matching ehc-obgyn-guidelines pattern */
 .header {
   background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
@@ -109,76 +99,37 @@ button {
   top: 0;
   z-index: 50;
   box-shadow: var(--shadow-sm);
-  transition: background-color 0.2s, border-color 0.2s;
 }
 
 .header-content {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
-  max-width: var(--max-width);
-  margin: 0 auto;
+  gap: 12px;
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
-.header-center {
-  font-size: 0.8125rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--color-primary);
-  background: var(--color-primary-light);
-  padding: 4px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border);
-  white-space: nowrap;
-}
-
-.header-info h1 {
-  font-size: 1.125rem;
-  font-weight: 700;
-  color: var(--color-text);
-  line-height: 1.25;
-}
-
-.source-link a {
-  font-size: 0.75rem;
-  color: var(--color-primary);
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.source-link a:hover {
-  text-decoration: underline;
-}
-
-/* Footer matching ehc-obgyn-guidelines pattern */
 .footer {
   background: var(--color-surface);
   border-top: 1px solid var(--color-border);
   color: var(--color-text-muted);
-  font-size: 0.8125rem;
   text-align: center;
   padding: 24px 16px;
   margin-top: auto;
-  line-height: 1.7;
 }
 
 .footer a {
   color: var(--color-primary);
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .footer .credit {
-  margin-top: 6px;
   font-weight: 600;
   color: var(--color-text);
 }
 
-/* Cards & containers */
 .container {
   max-width: var(--max-width);
   margin-left: auto;
@@ -191,43 +142,70 @@ button {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  padding: 24px;
+  padding: 20px;
   box-shadow: var(--shadow-sm);
-  transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 
+@media (min-width: 640px) {
+  .card {
+    padding: 24px;
+  }
+}
+
+.print-only {
+  display: none;
+}
+
+/* Print / "Save as PDF": a clean report without app chrome. */
 @media print {
-  .print\:hidden {
+  @page {
+    margin: 16mm;
+  }
+  .no-print {
     display: none !important;
   }
-  body {
-    background: #fff;
-    color: #000;
+  .print-only {
+    display: block;
+    margin-bottom: 12px;
   }
-}
-
-.wrap {
-  width: 100%;
-  max-width: var(--max-width);
-  margin-left: auto;
-  margin-right: auto;
-  padding-left: 1rem;
-  padding-right: 1rem;
-}
-
-.solo {
-  width: 100%;
-  max-width: var(--max-width);
-  margin: 2rem auto;
-  padding: 0 1rem;
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.75rem;
-  border-radius: 9999px;
-  font-size: 0.75rem;
-  font-weight: 600;
+  /* Always print with the light palette, even from dark mode. */
+  :root,
+  .dark {
+    --color-primary: #1a5c8a;
+    --color-primary-light: #e8f1f8;
+    --color-bg: #ffffff;
+    --color-surface: #ffffff;
+    --color-text: #1d2328;
+    --color-text-muted: #5a6a78;
+    --color-border: #e1e8ed;
+    --color-ai-human: #15803d;
+    --color-ai-human-bg: #ecfdf5;
+    --color-ai-human-border: #86efac;
+    --color-ai-mixed: #b45309;
+    --color-ai-mixed-bg: #fef3c7;
+    --color-ai-mixed-border: #fde68a;
+    --color-ai-high: #b91c1c;
+    --color-ai-high-bg: #fef2f2;
+    --color-ai-high-border: #fecaca;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  .card {
+    box-shadow: none;
+    border: none;
+    padding: 0;
+  }
+  .print-expand {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .break-inside-avoid {
+    break-inside: avoid;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

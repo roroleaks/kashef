@@ -4,7 +4,14 @@ Implemented and verified in repo `roroleaks/kashef`.
 
 ---
 
-## 1. Endpoint Architecture: `POST /api/extract`
+## 1. Endpoint Architecture: `POST /api/extract` and `POST /api/analyze`
+
+Both routes share `src/lib/api/request.ts`: rate limiting, input parsing, streaming body limits and error mapping.
+
+* **Body limits are enforced while streaming**, not only from `Content-Length`: JSON bodies ≤ 2 MB, multipart ≤ 10 MB + overhead. A chunked request without `Content-Length` is cut off at the limit (HTTP 413).
+* **Text limits**: 250–50,000 words (words = tokens containing a letter; bare numbers and punctuation do not count), plus a 600,000-character safety cap.
+* **Language gate**: English only. Detection combines `franc-min` with the share of common English function words (≥ 0.10; measured ≥ 0.20 for 99.9% of English corpus texts and ≈ 0.02 for French, German and Spanish). Other languages get `UNSUPPORTED_LANGUAGE` (HTTP 422) instead of a meaningless score.
+* **Errors**: internal error prefixes are mapped to plain-language messages; raw internal details (hostnames, stack traces, validation dumps) are never returned.
 
 * **Accepted Payloads**:
   1. `multipart/form-data`: Accepts `.docx` or `.pdf` file in memory. Max file size: **10 MB**.
@@ -16,7 +23,7 @@ Implemented and verified in repo `roroleaks/kashef`.
   * Limit: **20 requests per minute per IP** via `MemoryRateLimiter` sliding window.
   * Headers returned on all requests: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`.
   * Exceeded status: `429 Too Many Requests` with RFC `Retry-After: <seconds>` header.
-  * **Client IP Determination & Proxy Trust**: Inspects headers in order (`cf-connecting-ip`, `x-real-ip`, leftmost `x-forwarded-for`, with fallback to socket address). Note on trust: `X-Forwarded-For` is only reliable when running behind an edge proxy/load balancer configured to sanitize or overwrite client-provided headers; in direct deployments without a reverse proxy, client-supplied headers could be spoofed.
+  * **Client IP Determination & Proxy Trust** (`getClientIp`): uses `KASHEF_CLIENT_IP_HEADER` if configured, otherwise `x-real-ip`, then the leftmost `x-forwarded-for` (both overwritten by Vercel and typical nginx). `cf-connecting-ip` is **not** trusted by default: on non-Cloudflare hosts it is client-controlled, and the December 2026 audit verified it bypassed the limit on the Vercel deployment. Set `KASHEF_TRUST_PROXY_HEADERS=false` for direct-socket deployments.
   * **Memory Cleanup**: Automatically prunes stale timestamps and drops expired IP entries every 60 seconds to prevent memory unbounded growth.
   * **Multi-instance Behavior**: Strictly **per-instance** in process memory. In horizontal or serverless multi-instance deployments (e.g. AWS Lambda / container clusters without sticky sessions), each instance maintains an independent window; total capacity scales to $N \times 20$ requests/min across $N$ instances. Production distributed clusters can swap the store with an external centralized cache (e.g. Upstash Redis) or enforce limits at an edge gateway (Cloudflare, NGINX).
 
@@ -26,7 +33,7 @@ Implemented and verified in repo `roroleaks/kashef`.
 
 * **`.docx` Extractor (`src/lib/extractors/docx.ts`)**:
   * In-memory text extraction using `mammoth`.
-  * Verified against real multi-paragraph clinical trial fixture `test/fixtures/sample.docx` (60 words).
+  * Verified against fixture `test/fixtures/sample.docx` (52 words).
 * **`.pdf` Extractor (`src/lib/extractors/pdf.ts`)**:
   * In-memory text extraction using `unpdf` (`Uint8Array` binary interface).
   * Verified against valid text-layer PDF fixture `test/fixtures/sample.pdf` (13 words).
