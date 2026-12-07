@@ -2,7 +2,7 @@
   "name": "kashef",
   "version": "1.0.0",
   "private": true,
-  "description": "Kashef \u2014 Probabilistic AI Authorship & Document Integrity Platform",
+  "description": "Kashef — Probabilistic AI Authorship & Document Integrity Platform",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -13,8 +13,10 @@
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
+    "docx": "^9.16.2",
     "franc-min": "^6.2.0",
     "jsdom": "26.1.0",
+    "jspdf": "^4.2.1",
     "lucide-react": "^1.16.0",
     "mammoth": "^1.9.0",
     "next": "^15.1.0",

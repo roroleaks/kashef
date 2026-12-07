@@ -65,7 +65,10 @@ const ERROR_MAP: Record<string, Omit<MappedError, 'error'>> = {
   FETCH_FAILED: { status: 502, message: 'The web page could not be fetched.' },
   NO_RESPONSE: { status: 502, message: 'The web server did not respond.' },
   HTTP_ERROR: { status: 502, message: 'The web server returned an error status.' },
-  UNSUPPORTED_CONTENT_TYPE: { status: 422, message: 'The URL did not return an HTML or plain-text page.' },
+  UNSUPPORTED_CONTENT_TYPE: {
+    status: 422,
+    message: 'The URL did not return a web page, plain text, PDF or Word document.',
+  },
   NO_TEXT_FOUND: { status: 422, message: 'No readable text was found in the document.' },
   NO_TEXT_LAYER: {
     status: 422,

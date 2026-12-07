@@ -21,8 +21,10 @@ import {
   Languages,
   ShieldCheck,
   FileCheck2,
+  FileDown,
 } from 'lucide-react';
 import type { DetectionResult } from '@/lib/detectors/types';
+import { downloadDocxReport, downloadPdfReport } from '@/lib/report/report';
 
 type TabType = 'upload' | 'url' | 'paste';
 type ParagraphFilter = 'all' | 'ai' | 'mixed' | 'human';
@@ -50,7 +52,7 @@ Conclusions: Among pregnant women with gestational diabetes inadequately control
 
 const TABS: { id: TabType; label: string; hint: string; Icon: typeof UploadCloud }[] = [
   { id: 'upload', label: 'Upload Document', hint: '.docx, .pdf', Icon: UploadCloud },
-  { id: 'url', label: 'Article URL', hint: 'Web page', Icon: Globe },
+  { id: 'url', label: 'URL', hint: 'Web page, PDF, Word', Icon: Globe },
   { id: 'paste', label: 'Pasted Text', hint: '≥ 250 words', Icon: FileText },
 ];
 
@@ -100,6 +102,7 @@ export const InputTabs: React.FC = () => {
   const [isMethodologyOpen, setIsMethodologyOpen] = useState(false);
   const [copiedParagraphIdx, setCopiedParagraphIdx] = useState<number | null>(null);
   const [summaryCopied, setSummaryCopied] = useState(false);
+  const [reportBusy, setReportBusy] = useState<'docx' | 'pdf' | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Record<TabType, HTMLButtonElement | null>>({ upload: null, url: null, paste: null });
@@ -216,7 +219,7 @@ export const InputTabs: React.FC = () => {
     e.preventDefault();
     const trimmed = urlInput.trim();
     if (!trimmed) {
-      setErrorMessage('Please enter a valid web article URL.');
+      setErrorMessage('Please enter a valid URL.');
       return;
     }
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
@@ -270,6 +273,26 @@ export const InputTabs: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  // Word / PDF report, generated in the browser
+  const handleDownloadReport = async (kind: 'docx' | 'pdf') => {
+    if (!result?.analysis) return;
+    setReportBusy(kind);
+    try {
+      const input = {
+        analysis: result.analysis,
+        source: result.source || selectedFileName || undefined,
+        wordCount: result.wordCount,
+        language: result.language,
+        warning: result.warning,
+      };
+      await (kind === 'docx' ? downloadDocxReport(input) : downloadPdfReport(input));
+    } catch {
+      setErrorMessage('The report could not be created. Please try again or use the JSON export.');
+    } finally {
+      setReportBusy(null);
+    }
   };
 
   // Copy Markdown Summary
@@ -475,7 +498,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
             >
               <div>
                 <label htmlFor="url-input" className="block text-xs font-bold text-[var(--color-text)] mb-2">
-                  Article Web Address (URL)
+                  Link to a web page, PDF or Word document
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <div className="relative flex-1">
@@ -495,7 +518,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                     disabled={!urlInput.trim()}
                     className="inline-flex items-center justify-center px-6 py-2.5 min-h-[44px] rounded-xl bg-[#1a5c8a] dark:bg-[#4da8da] text-white dark:text-[#0f1720] text-xs font-bold shadow-md shadow-[#1a5c8a]/20 hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shrink-0"
                   >
-                    Analyze Web Article
+                    Analyze URL
                   </button>
                 </div>
               </div>
@@ -652,6 +675,28 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
               >
                 {summaryCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{summaryCopied ? 'Summary Copied' : 'Copy Summary'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDownloadReport('docx')}
+                disabled={reportBusy !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer disabled:opacity-60"
+                title="Download the report as a Word document"
+              >
+                {reportBusy === 'docx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <FileDown className="w-3.5 h-3.5" aria-hidden="true" />}
+                <span>Word Report</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDownloadReport('pdf')}
+                disabled={reportBusy !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] text-xs font-semibold text-[var(--color-text)] transition-colors cursor-pointer disabled:opacity-60"
+                title="Download the report as a PDF"
+              >
+                {reportBusy === 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <FileDown className="w-3.5 h-3.5" aria-hidden="true" />}
+                <span>PDF Report</span>
               </button>
 
               <button
@@ -1010,6 +1055,36 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                     <li key={idx}>{lim}</li>
                   ))}
                 </ul>
+              </div>
+
+              {/* Report downloads at the end of the result */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]">
+                <div>
+                  <p className="text-sm font-bold text-[var(--color-text)]">Download the full report</p>
+                  <p className="text-sm text-[var(--color-text-muted)]">
+                    Summary, all measurements, every paragraph and the limitations. Created in your browser.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadReport('docx')}
+                    disabled={reportBusy !== null}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-[#1a5c8a] dark:bg-[#4da8da] text-white dark:text-[#0f1720] text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-60"
+                  >
+                    {reportBusy === 'docx' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <FileDown className="w-4 h-4" aria-hidden="true" />}
+                    <span>Word (.docx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadReport('pdf')}
+                    disabled={reportBusy !== null}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] text-sm font-bold hover:bg-[var(--color-primary-light)] cursor-pointer disabled:opacity-60"
+                  >
+                    {reportBusy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <FileDown className="w-4 h-4" aria-hidden="true" />}
+                    <span>PDF</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

@@ -65,8 +65,9 @@ Kashef features a modular multi-engine architecture operating behind a unified `
 
 ## Input Pipeline (`POST /api/extract` & `POST /api/analyze`)
 * **File Upload**: Accepts Microsoft Word (`.docx`) and Adobe PDF (`.pdf`) up to 10 MB.
-* **URL Extraction**: Server-side article extraction via `@mozilla/readability` and `jsdom` with an 8 s overall deadline (all redirects included) and a 10 MB limit.
+* **URL Extraction**: web pages (via `@mozilla/readability` and `jsdom`), plain text, and links to PDF or Word files (detected by content type, extension or file signature) with an 8 s overall deadline (all redirects included) and a 10 MB limit.
 * **PDF**: visual lines are re-flowed into paragraphs so the paragraph breakdown matches .docx and pasted text.
+* **Reports**: Word (.docx) and PDF reports in a standard AI-detection layout (score card, share of text per band, colour-highlighted document, measurements, limitations), generated in the browser.
 * **Errors**: user and upstream faults return 4xx/502 with generic messages (no internal library errors).
 * **Minimum Length**: Requires at least 250 words for reliable statistical significance.
 * **Language Support**: English only. Other languages (detected with `franc-min`) get a visible warning; Arabic and RTL support are planned.

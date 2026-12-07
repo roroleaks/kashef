@@ -4,6 +4,8 @@ import type { LookupAddress, LookupOptions } from 'node:dns';
 import { JSDOM } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { validateUrlForSSRF, ValidatedTarget } from './ssrf';
+import { extractFromPdf } from './pdf';
+import { extractFromDocx } from './docx';
 
 export const MAX_URL_BYTES = 10 * 1024 * 1024; // 10 MB limit
 export const FETCH_TIMEOUT_MS = 8000; // 8 seconds timeout
@@ -40,7 +42,8 @@ function fetchWithPinnedIp(
           Host: target.url.host,
           'User-Agent':
             'Kashef-Bot/1.0 (+https://github.com/roroleaks/kashef; academic text evaluation bot)',
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          Accept:
+            'text/html,application/xhtml+xml,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document;q=0.9,text/plain;q=0.8,*/*;q=0.5',
         },
         lookup: (
           _hostname: string,
@@ -185,15 +188,39 @@ export async function extractFromUrl(initialUrl: string): Promise<string> {
     throw new Error('NO_RESPONSE: Failed to receive response from server.');
   }
 
-  // Validate Content-Type: enforce text/html, application/xhtml+xml, or text/plain
+  // Decide how to read the response: a PDF or Word file goes to the document extractors, a web page
+  // to Readability. Servers often label files as application/octet-stream, so the URL's extension or
+  // the file's magic bytes also count.
   const ct = (finalResponse.headers['content-type'] || '').toLowerCase();
+  const path = currentTarget.url.pathname.toLowerCase();
+  const body = finalResponse.body;
+  const looksPdf = body.subarray(0, 5).toString('latin1') === '%PDF-';
+  const looksZip = body[0] === 0x50 && body[1] === 0x4b; // "PK": .docx is a zip container
+
+  if (ct.includes('application/pdf') || looksPdf || (path.endsWith('.pdf') && !ct.includes('html'))) {
+    return extractFromPdf(body);
+  }
+  if (
+    ct.includes('wordprocessingml') ||
+    (looksZip && (path.endsWith('.docx') || ct.includes('octet-stream') || ct.includes('zip')))
+  ) {
+    return extractFromDocx(body);
+  }
   if (
     ct &&
     !ct.includes('text/html') &&
     !ct.includes('application/xhtml+xml') &&
     !ct.includes('text/plain')
   ) {
-    throw new Error(`UNSUPPORTED_CONTENT_TYPE: URL returned ${ct}, expected text/html or text/plain.`);
+    throw new Error(
+      `UNSUPPORTED_CONTENT_TYPE: URL returned ${ct}, expected a web page, plain text, PDF or Word document.`
+    );
+  }
+
+  if (ct.includes('text/plain')) {
+    const plain = body.toString('utf-8').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+    if (!plain) throw new Error('NO_TEXT_FOUND: The URL returned an empty text file.');
+    return plain;
   }
 
   const html = finalResponse.body.toString('utf-8');
