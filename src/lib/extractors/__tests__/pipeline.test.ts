@@ -387,3 +387,40 @@ describe('Design Tokens: WCAG AA Color Contrast Verification (>= 4.5:1)', () => 
     });
   });
 });
+
+describe('Audit item 11: PDF line re-flow', () => {
+  it('re-flows visual PDF lines so the paragraph view no longer shows one "paragraph" per line', async () => {
+    const { splitParagraphs } = await import('../../detectors/utils');
+    const { extractText } = await import('unpdf');
+    const buf = fs.readFileSync(path.resolve('test/fixtures/sample_long.pdf'));
+    const raw = await extractText(new Uint8Array(buf), { mergePages: true });
+    const rawLines = String(raw.text).split('\n').filter((l) => l.trim()).length;
+
+    const pdfText = await extractFromPdf(buf);
+    const paras = splitParagraphs(pdfText);
+    expect(rawLines).toBeGreaterThan(10);
+    expect(paras.length).toBeLessThan(rawLines / 4);
+    // Every re-flowed paragraph is long enough for paragraph-level analysis
+    expect(paras.every((p) => p.wordCount >= 25)).toBe(true);
+  });
+
+  it('keeps blank-line breaks, splits list items and re-joins hyphenated words', async () => {
+    const { reflowPdfLines } = await import('../pdf');
+    const raw = [
+      'This is a long line of text that reaches the right margin of the',
+      'page and continues on the next visual line of the same para-',
+      'graph until it ends here.',
+      'A new paragraph starts on this line and it is also long enough to',
+      'reach the margin before ending.',
+      '',
+      '1. First list item',
+      '2. Second list item',
+    ].join('\n');
+    const out = reflowPdfLines(raw).split('\n\n');
+    expect(out[0]).toBe(
+      'This is a long line of text that reaches the right margin of the page and continues on the next visual line of the same paragraph until it ends here.'
+    );
+    expect(out[1]).toBe('A new paragraph starts on this line and it is also long enough to reach the margin before ending.');
+    expect(out.slice(2)).toEqual(['1. First list item', '2. Second list item']);
+  });
+});
