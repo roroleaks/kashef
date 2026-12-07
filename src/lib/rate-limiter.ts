@@ -12,14 +12,15 @@ import { NextRequest } from 'next/server';
  *   swap this memory store with an external centralized cache (e.g. Upstash Redis) or enforce
  *   rate limiting at the API gateway / reverse proxy edge (e.g. Cloudflare, AWS WAF, NGINX).
  *
- * CLIENT IP & PROXY TRUST:
- * - `getClientIp()` inspects headers in order:
- *   1. Cloudflare / Edge headers: `cf-connecting-ip`
- *   2. Forwarded proxy headers: `x-real-ip`
- *   3. `x-forwarded-for` (leftmost IP)
- * - Security notice on X-Forwarded-For: Unless Kashef is deployed behind a reverse proxy that
- *   sanitizes/overwrites client headers, raw X-Forwarded-For headers can be spoofed by clients.
- *   In direct-to-internet deployments, reverse proxies MUST be configured to strip untrusted headers.
+ * CLIENT IP & PROXY TRUST (audit S1):
+ * - `getClientIp()` trusts only headers that the hosting platform sets itself:
+ *   1. `x-vercel-forwarded-for`, then `x-real-ip`: set by Vercel's edge, which overwrites any
+ *      client-supplied value.
+ *   2. `x-forwarded-for` (leftmost IP) as a last resort for other single-proxy hosts.
+ *   3. `cf-connecting-ip` ONLY when KASHEF_TRUST_CLOUDFLARE=true (the app really sits behind
+ *      Cloudflare). Otherwise any client could send it and get a fresh rate-limit bucket.
+ * - KASHEF_TRUST_PROXY_HEADERS=false ignores all forwarding headers. Next.js route handlers do not
+ *   expose the socket address, so every client then shares one bucket: only use it in local testing.
  */
 
 interface RateLimitRecord {
@@ -123,29 +124,23 @@ export class MemoryRateLimiter {
  */
 export function getClientIp(req: NextRequest): string {
   const trustProxy = process.env.KASHEF_TRUST_PROXY_HEADERS !== 'false';
+  if (!trustProxy) return '127.0.0.1';
 
-  if (trustProxy) {
-    // 1. Cloudflare / Edge header
-    const cfIp = req.headers.get('cf-connecting-ip');
-    if (cfIp && cfIp.trim().length > 0) {
-      return cfIp.trim();
-    }
+  const first = (value: string | null) => value?.split(',')[0]?.trim() || '';
 
-    // 2. Standard single-proxy header
-    const realIp = req.headers.get('x-real-ip');
-    if (realIp && realIp.trim().length > 0) {
-      return realIp.trim();
-    }
-
-    // 3. Multi-proxy forwarded header (leftmost IP is origin client)
-    const forwardedFor = req.headers.get('x-forwarded-for');
-    if (forwardedFor && forwardedFor.trim().length > 0) {
-      const firstIp = forwardedFor.split(',')[0].trim();
-      if (firstIp.length > 0) {
-        return firstIp;
-      }
-    }
+  if (process.env.KASHEF_TRUST_CLOUDFLARE === 'true') {
+    const cfIp = first(req.headers.get('cf-connecting-ip'));
+    if (cfIp) return cfIp;
   }
+
+  const vercelIp = first(req.headers.get('x-vercel-forwarded-for'));
+  if (vercelIp) return vercelIp;
+
+  const realIp = first(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
+  const forwardedFor = first(req.headers.get('x-forwarded-for'));
+  if (forwardedFor) return forwardedFor;
 
   // Fallback for local development or direct socket connections
   return '127.0.0.1';

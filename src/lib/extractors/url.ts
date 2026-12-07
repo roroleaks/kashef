@@ -79,6 +79,7 @@ function fetchWithPinnedIp(
           chunks.push(chunk);
         });
 
+        res.on('error', reject);
         res.on('end', () => {
           resolve({
             statusCode: res.statusCode || 200,
@@ -89,8 +90,15 @@ function fetchWithPinnedIp(
       }
     );
 
+    // Socket idle timeout alone lets a server that drips bytes hold the request open indefinitely,
+    // so an absolute deadline covers the whole exchange (audit S6).
+    const deadline = setTimeout(() => {
+      req.destroy(new Error(`TIMEOUT: URL fetch exceeded ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
+    req.on('close', () => clearTimeout(deadline));
+
     req.on('timeout', () => {
-      req.destroy(new Error(`TIMEOUT: URL fetch timed out after ${timeoutMs / 1000} seconds.`));
+      req.destroy(new Error(`TIMEOUT: URL fetch timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
     });
 
     req.on('error', (err) => {
@@ -103,10 +111,20 @@ function fetchWithPinnedIp(
 
 /**
  * Server-side URL fetcher and article extractor with strict SSRF re-validation on every redirect,
- * connection IP-pinning, 8s timeout, 10 MB size limit, and 3-redirect cap.
+ * connection IP-pinning, an 8 s overall deadline (all hops included), 10 MB size limit, and 3-redirect cap.
  * Processes purely in volatile memory. Text is never persisted to disk or logs.
  */
 export async function extractFromUrl(initialUrl: string): Promise<string> {
+  // One overall budget for DNS checks, every redirect hop and the body download
+  const startedAt = Date.now();
+  const remaining = () => {
+    const left = FETCH_TIMEOUT_MS - (Date.now() - startedAt);
+    if (left <= 0) {
+      throw new Error(`TIMEOUT: URL fetch exceeded ${FETCH_TIMEOUT_MS / 1000} seconds.`);
+    }
+    return left;
+  };
+
   let currentTarget: ValidatedTarget = await validateUrlForSSRF(initialUrl);
   let redirectCount = 0;
   let finalResponse: HttpResponseResult | null = null;
@@ -114,7 +132,7 @@ export async function extractFromUrl(initialUrl: string): Promise<string> {
   while (redirectCount <= MAX_REDIRECTS) {
     let response: HttpResponseResult;
     try {
-      response = await fetchWithPinnedIp(currentTarget, FETCH_TIMEOUT_MS);
+      response = await fetchWithPinnedIp(currentTarget, remaining());
     } catch (err: unknown) {
       if (err instanceof Error && err.message.startsWith('TIMEOUT')) {
         throw err;

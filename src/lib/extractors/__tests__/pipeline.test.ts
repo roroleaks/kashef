@@ -117,11 +117,19 @@ describe('Phase 1.4: SSRF Guardrails & Extended IP Subnets', () => {
   });
 
   it('allows valid public HTTP and HTTPS domains and returns pinned IP', async () => {
+    // Mocked DNS so the test runs offline (audit item 17)
+    const publicRecord: LookupAddress[] = [{ address: '93.184.215.14', family: 4 }];
+    vi.spyOn(dns, 'lookup').mockImplementation(
+      () => Promise.resolve(publicRecord) as unknown as Promise<LookupAddress>
+    );
     const target = await validateUrlForSSRF('https://example.com/articles/ai-research');
     expect(target.url.hostname).toBe('example.com');
     expect(target.url.protocol).toBe('https:');
-    expect(target.pinnedIp).toBeDefined();
-    expect([4, 6]).toContain(target.family);
+    expect(target.pinnedIp).toBe('93.184.215.14');
+    expect(target.family).toBe(4);
+
+    const httpTarget = await validateUrlForSSRF('http://example.com/');
+    expect(httpTarget.url.protocol).toBe('http:');
   });
 
   it('blocks mocked DNS answer resolving to a private IPv4 address', async () => {
@@ -323,6 +331,24 @@ describe('Phase 1.4: In-Memory Sliding Window Rate Limiter', () => {
     expect(getClientIp(reqWithForwarded)).toBe('127.0.0.1');
 
     delete process.env.KASHEF_TRUST_PROXY_HEADERS;
+  });
+
+  it('S1: ignores a spoofed cf-connecting-ip unless Cloudflare is explicitly trusted', () => {
+    const req = new NextRequest('http://localhost:3000/api/analyze', {
+      headers: { 'cf-connecting-ip': '198.51.100.7', 'x-real-ip': '203.0.113.9' },
+    });
+    delete process.env.KASHEF_TRUST_CLOUDFLARE;
+    expect(getClientIp(req)).toBe('203.0.113.9');
+    process.env.KASHEF_TRUST_CLOUDFLARE = 'true';
+    expect(getClientIp(req)).toBe('198.51.100.7');
+    delete process.env.KASHEF_TRUST_CLOUDFLARE;
+  });
+
+  it('S1: prefers the platform-set x-vercel-forwarded-for header', () => {
+    const req = new NextRequest('http://localhost:3000/api/analyze', {
+      headers: { 'x-vercel-forwarded-for': '203.0.113.50', 'x-forwarded-for': '6.6.6.6' },
+    });
+    expect(getClientIp(req)).toBe('203.0.113.50');
   });
 });
 

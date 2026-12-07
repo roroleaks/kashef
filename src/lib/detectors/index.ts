@@ -71,12 +71,18 @@ export async function analyze(text: string, engineId?: string): Promise<Detectio
 
   // If engineId is 'combined'/'all' or if Engine B is configured, run both and combine
   if (engineId === 'combined' || engineId === 'all' || isEngineBConfigured()) {
+    // Engine B must never fail the request: any unexpected error drops it and Engine A stands alone
     const [resultA, resultB] = await Promise.all([
       engineA.analyze(text),
-      engineB.analyze(text),
+      engineB.analyze(text).catch(() => null),
     ]);
 
-    // If Engine B was unconfigured or failed, combineResults gracefully handles it
+    if (!resultB) {
+      return {
+        ...resultA,
+        limitations: [...resultA.limitations, 'Engine B failed unexpectedly; Engine A results are shown alone.'],
+      };
+    }
     return combineResults([resultA, resultB]);
   }
 
