@@ -1,72 +1,52 @@
-# Detector Engine Specifications & Methodological Limitations
+# Kashef Detection Engines
 
-This document specifies the detection architecture, heuristic signals, provisional calibration thresholds, and known failure modes of the Kashef platform.
-
----
-
-## 1. Core Principles & Epistemological Boundaries
-
-> **Fundamental Principle**:  
-> All statistical proxies in Kashef are **unvalidated heuristic indicators**. They do **not** constitute mathematical proof of artificial intelligence authorship. Machine learning language models and human writers draw from the same natural language corpus; consequently, proxy boundaries naturally overlap. Kashef strictly produces **probabilistic uncertainty ranges** (`[low, high]`) alongside evidence breakdowns, and **never outputs binary or definitive verdicts**.
+This document describes the detection architecture, the measurements, their calibration status and known failure modes.
 
 ---
 
-## 2. Status Tiers & Score Range Mapping
+## 1. Calibration status (read first)
 
-Scores are expressed strictly on a **0.00 to 1.00 probability scale** mapped to three status tiers corresponding to the visual design tokens in [`docs/design-tokens.md`](./design-tokens.md):
+> An independent audit (Dec 2026) ran Engine A on 94 pre-LLM human documents (Brown Corpus, Project Gutenberg) and 17 AI documents from one model. The original rules labelled **0 of 17** AI texts "Likely AI-assisted", and the composite score ranked AI text *below* human text (AUC 0.38). Four of the six signals pointed the wrong way for modern LLM output.
+>
+> Kashef therefore follows the audit's route **"B now, then A"**:
+> * **Now (B):** Engine A returns `label: "Not classified"`. It reports its six measurements as descriptive stylometry and issues no human/AI verdict.
+> * **Later (A):** verdicts return only after thresholds are fitted on a labelled benchmark (hundreds of documents per class, several models, ESL writers) and a held-out AUC, false-positive rate and false-negative rate are reported. The switch is `ENGINE_A_ISSUES_VERDICTS` in `config/thresholds.ts`; the guard is the accuracy test in `eval/__tests__/eval.test.ts`.
 
-| Status Tier | Score Range | Design Token (Light / Dark) | Methodological Meaning |
-| :--- | :--- | :--- | :--- |
-| **Likely human** | `[0.00, 0.40]` | `#15803d` / `#4ade80` (Emerald) | Linguistic variance, punctuation diversity, and burstiness align with natural human prose. |
-| **Mixed / uncertain** | `[0.35, 0.65]` | `#b45309` / `#fbbf24` (Amber) | Statistical indicators conflict, text demonstrates heavy post-editing, or signals fall in transition boundaries. |
-| **Likely AI-assisted** | `[0.60, 1.00]` | `#b91c1c` / `#f87171` (Crimson) | Monotone sentence length, constrained vocabulary diversity, and formulaic 3-gram repetitions align with unedited language model outputs. |
-| **Insufficient evidence** | `[0.00, 1.00]` | Neutral Gray | Text is below minimal length requirements for stable statistical evaluation. |
+## 2. Result fields
 
----
-
-## 3. Engine A: Statistical Linguistic Proxies (`src/lib/detectors/engine-a.ts`)
-
-Engine A operates entirely in-memory using deterministic stylometry algorithms. It does **not** call any external API or LLM.
-
-### Signals Evaluated
-
-1. **Sentence-Length Variance (Burstiness)**:
-   - *Rationale*: Human writers naturally alternate between short punchy sentences and complex compound-complex clauses. Language models, optimized for average perplexity, tend to emit uniform sentence lengths with low standard deviation.
-   - *Provisional Thresholds*: Human `> 40.0`; AI `< 22.0`.
-2. **Type-Token Ratio (TTR - Lexical Diversity)**:
-   - *Rationale*: Measures the ratio of unique words to total word tokens. Constrained TTR indicates recurrent vocabulary selection.
-   - *Provisional Thresholds*: Human `> 0.52`; AI `< 0.44`.
-3. **Hapax Legomena Rate**:
-   - *Rationale*: Measures the proportion of words occurring only once relative to the total vocabulary. Human prose adheres naturally to Zipfian long-tail distributions, while default machine text clusters around common vocabulary.
-   - *Provisional Thresholds*: Human `> 0.48`; AI `< 0.36`.
-4. **N-Gram Repetition (Trigrams)**:
-   - *Rationale*: Evaluates repeated 3-word transition phrases (e.g. *"it is important to"*, *"plays a crucial role"*). High trigram repetition reflects formulaic machine transitions.
-   - *Provisional Thresholds*: Human `< 0.05` (< 5%); AI `> 0.12` (> 12%).
-5. **Punctuation Diversity**:
-   - *Rationale*: Counts expressive/rhetorical punctuation marks (semicolons, colons, em-dashes, parentheticals, question marks). Human writing displays stylistic punctuation variety; unedited machine text predominantly sticks to commas and periods.
-   - *Provisional Thresholds*: Human `> 0.012` per token; AI `< 0.004` per token.
-6. **Function Word Profile**:
-   - *Rationale*: Evaluates the density of English function/stop words (articles, prepositions, conjunctions). LLM outputs cluster tightly around 42%–48%, whereas human styles vary widely depending on academic field and authorial voice.
-   - *Provisional Range*: Machine cluster `[0.42, 0.48]`.
+| Field | Meaning |
+| --- | --- |
+| `label` | `Not classified` (Engine A today), `Insufficient evidence` (< 250 words / < 25 words per paragraph), or a verdict from Engine B (`Likely human`, `Mixed / uncertain`, `Likely AI-assisted`). Engine B verdicts are not calibrated either. |
+| `score` | **Heuristic score band** `[low, high]` on 0–1. 0 = human-like signals, 1 = machine-like signals. It is a summary of the voting signals, **not a probability**. It widens when the signals disagree. |
+| `confidence` | **Signal agreement**: `|#ai − #human| / #voting signals`. Not a statistical confidence. |
+| `evidence` | One entry per measurement. Descriptive measurements always have `direction: "neutral"` and no `provisionalScore`. |
 
 ---
 
-## 4. Engine B: Server-Side Language Model Evaluation (`src/lib/detectors/engine-b.ts`)
+## 3. Engine A: stylometric measurements (`src/lib/detectors/engine-a.ts`)
 
-Engine B is an optional, server-side classifier that queries enterprise language models (Google Gemini or OpenAI-compatible endpoints) under strict zero-data-retention and privacy guarantees.
+Engine A runs in memory with no external calls.
 
-### Qualitative Signals Evaluated
-1. **Semantic Predictability & Information Density**:
-   - Assesses whether the text maintains an unnaturally smooth, predictable distribution of ideas or exhibits genuine authorial digressions, idiosyncratic anecdotes, and uneven information pacing.
-2. **Rhetorical Patterns & Machine Artifacts**:
-   - Analyzes formulaic structural conventions, such as robotic introductory/concluding transitions, sycophantic hedging, excessive balanced clauses, and generic listicle formatting.
-3. **Stylistic & Authorial Voice**:
-   - Identifies domain-authentic colloquialisms, specialized practitioner shorthand, and natural syntactic variance that machine models typically homogenize.
+| Measurement | Role | Audit check (human median / AI median) | Notes |
+| --- | --- | --- | --- |
+| Sentence-length variance | **Votes** | 134.8 / 59.3 | Cut-offs: human-like ≥ 100, machine-like ≤ 60 (near the observed medians; not validated). |
+| Expressive punctuation per token (`; : — – ( ) [ ] ? !`) | **Votes** | 0.015 / 0.003 | Cut-offs: human-like ≥ 0.012, machine-like ≤ 0.004. |
+| Type-token ratio (MATTR, window 50) | Descriptive | 0.818 / 0.860 | AI text was *more* varied; never crossed the old thresholds. |
+| Hapax rate (mean per 500-word window) | Descriptive | 0.416 / 0.492 | Reversed. Now length-independent (was divided by `min(words, 500)`). |
+| Repeated trigrams (mean per 300-word window) | Descriptive | 0.010 / 0.003 | Reversed. Now length-independent. |
+| Function-word density | Descriptive | 0.445 / 0.387 | The assumed 0.42–0.48 "AI band" was not observed. |
 
-### Fallback & Reliability Guarantees
-- **Strict Zero-Retention**: Payloads are ephemeral in-memory buffers; neither prompt texts nor API keys are persisted or logged.
-- **Fail-Open Graceful Fallback**: If API credentials are not configured, or if the upstream API times out (10s cap) or encounters rate limits, Engine B cleanly falls back without crashing, allowing Engine A statistical stylometry to proceed uninterrupted.
-- **Strict Zod Validation**: Upstream model outputs are parsed and validated against `LLMResponseSchema`. Any non-conforming or hallucinated response triggers the fallback pathway.
+---
+
+## 4. Engine B: language model opinion (`src/lib/detectors/engine-b.ts`)
+
+Optional. Runs only when the server has `GEMINI_API_KEY` or `OPENAI_API_KEY`. Clients cannot request it.
+
+* The text is capped at **3,000 words** and wrapped between delimiters carrying a fresh random nonce; the prompt tells the model that text inside the block is untrusted data and must not be followed.
+* The Gemini key is sent in the `x-goog-api-key` header, never in the URL. Provider error bodies are never returned to clients.
+* Timeouts, HTTP errors, malformed JSON and schema-invalid JSON all fall back to `Insufficient evidence`, so Engine A's result is still returned.
+* **Privacy:** the text is sent to the provider. Kashef does not set or verify any zero-retention option; retention and training depend on the operator's provider account terms.
+* Its verdict is the model's opinion and has not been calibrated.
 
 ---
 
@@ -82,15 +62,19 @@ Users and evaluators must account for known failure modes:
    - A single round of human line editing (breaking long sentences, inserting personal idioms or rhetorical punctuation) alters surface burstiness and TTR, easily evading statistical detection even if the underlying ideation was machine-generated.
 4. **Short Texts (< 250 words document, < 25 words paragraph)**:
    - Statistical estimators suffer high variance on small sample sizes. Documents below 250 words and paragraphs below 25 words are tagged as `"Insufficient evidence"` / `"Insufficient text"`.
+5. **Non-English text**:
+   - Measurements are designed for English. The API returns a `warning` for other languages and the UI shows it above the result.
+6. **Modern LLM output**:
+   - Current models write with varied vocabulary and little repetition, so lexical-diversity heuristics do not identify them (see section 1).
 
 ---
 
 ## 6. Multi-Engine Combiner & Range Widening (`src/lib/detectors/combiner.ts`)
 
-When multiple engines (e.g., Engine A statistical + Engine B language model) evaluate the same text:
+Engines labelled `Not classified` or `Insufficient evidence` do not take part in the verdict; their measurements are still merged into `evidence`. When several engines do issue verdicts:
 - **Agreement**: When engines produce concordant ranges, the combined score envelope remains focused and confidence is high.
 - **Disagreement**: When engines diverge (e.g. Engine A reports `[0.20, 0.35]` and Engine B reports `[0.65, 0.80]`):
-  1. The combined probability range is **broadened** to encompass the full envelope `[min(low), max(high)]` (e.g. `[0.20, 0.80]`).
+  1. The combined score band is **broadened** to encompass the full envelope `[min(low), max(high)]` (e.g. `[0.20, 0.80]`).
   2. Confidence is penalized in direct proportion to the disagreement spread.
   3. The status label automatically transitions to **`Mixed / uncertain`**.
   4. An explicit limitation warning is added documenting the inter-engine divergence.

@@ -1,19 +1,22 @@
 # Kashef (كاشف)
 
-> **Probabilistic AI Text Estimation & Evidence Breakdown**  
-> An open, transparent research tool for evaluating linguistic patterns and AI-generated text likelihood. Created by Dr. Raouf Roshdy.
+> **Stylometric document analysis with a per-paragraph breakdown**  
+> An open research tool that measures writing style. Created by Dr. Raouf Roshdy.
 
 ---
 
 ## Overview
 
-Kashef estimates the likelihood that a document was authored or co-authored by an artificial intelligence model. Rather than emitting an opaque verdict, Kashef evaluates multiple linguistic proxy signals (sentence-length variance, vocabulary richness, hapax legomena distribution, n-gram repetition, and function-word density) via a transparent multi-signal statistical engine, presenting transparent probability ranges and per-paragraph heat-maps.
+Kashef measures the writing style of a document: sentence-length variance, expressive punctuation, vocabulary richness (MATTR), once-only words, repeated trigrams and function-word density, per document and per paragraph.
+
+**Kashef does not currently label text as human- or AI-written.** An independent audit (Dec 2026) found that the original thresholds could not tell modern AI text from human text, so verdicts are switched off until the detector is calibrated on a labelled benchmark. See [`docs/detectors.md`](docs/detectors.md#1-calibration-status-read-first).
 
 ### Key Principles
-* **Probabilistic Integrity**: Detector results are probabilistic indicators that can produce false positives and false negatives. Kashef never presents scores as certain verdicts.
-* **Zero Persistence**: All uploaded files (`.docx`, `.pdf`), URLs, and pasted text are processed purely in volatile server memory and discarded immediately upon response delivery. Nothing is logged or written to disk.
+* **Honest output**: no uncalibrated verdicts. The score band is a heuristic summary, not a probability, and "signal agreement" is not a statistical confidence.
+* **Not stored by Kashef**: uploaded files (`.docx`, `.pdf`), URLs and pasted text are processed in server memory; Kashef has no database and does not log the text. The hosting platform's and (if Engine B is enabled) the AI provider's own terms apply.
 * **Security Guardrails**: Hardened against Server-Side Request Forgery (SSRF) and reduces the check-to-fetch window for DNS rebinding with socket connection IP pinning, multi-tier IP/DNS subnet filtering, encoded/numeric IP normalization, and per-redirect verification capped at 3 hops.
-* **Rate Limiting**: In-memory sliding window rate limiter enforcing 20 requests per minute per IP on extraction endpoints (per-instance scope with periodic memory cleanup).
+* **Rate Limiting**: in-memory sliding window, 20 requests per minute per IP, per server instance. The client IP comes from platform-set headers (`x-vercel-forwarded-for`, `x-real-ip`); `cf-connecting-ip` is trusted only with `KASHEF_TRUST_CLOUDFLARE=true`. For a limit shared across instances, replace the store with a shared one (for example Upstash Redis).
+* **Request size**: JSON bodies are capped at 2 MB and uploads at 10 MB, enforced while the body streams in (not only from `Content-Length`). Note that hosting platforms may impose a lower request-body limit.
 * **Design System**: Directly extracted from Dr. Raouf Roshdy's medical AI suite (`ehc-obgyn-guidelines` and `AIFV`), featuring WCAG AA accessible contrast, light and dark modes, and full keyboard navigation.
 
 ---
@@ -54,17 +57,19 @@ npm run build
 
 Kashef features a modular multi-engine architecture operating behind a unified `analyze(text)` contract:
 
-* **Engine A — Statistical Linguistic Proxies (`src/lib/detectors/engine-a.ts`)**: Runs in-memory deterministic stylometry evaluating sentence-length burstiness, Moving-Average Type-Token Ratio (MATTR), length-normalized hapax legomena distribution, n-gram repetition, punctuation diversity, and function-word density. Operates with zero network requests or API keys.
-* **Engine B — Language Model Evaluation (`src/lib/detectors/engine-b.ts`)**: Optional server-side evaluator analyzing semantic predictability, formulaic rhetorical structures, and idiosyncratic voice using enterprise zero-data-retention APIs (Google Gemini or OpenAI-compatible endpoints). If unconfigured, Kashef falls back to Engine A.
-* **Multi-Engine Consensus Combiner (`src/lib/detectors/combiner.ts`)**: Merges outputs across engines, widening the uncertainty envelope and flagging limitations when engines diverge.
+* **Engine A — Stylometry (`src/lib/detectors/engine-a.ts`)**: in-memory measurements with no network calls. Two signals (sentence-length variance, expressive punctuation) feed a heuristic score band; four are descriptive only. Returns `Not classified`.
+* **Engine B — Language model (`src/lib/detectors/engine-b.ts`)**: optional, server-side, enabled only by `GEMINI_API_KEY` or `OPENAI_API_KEY`. Sends at most 3,000 words inside a nonce-delimited block. Its verdict is uncalibrated. Any failure falls back to Engine A. Clients cannot select engines.
+* **Combiner (`src/lib/detectors/combiner.ts`)**: merges engine outputs; engines without a verdict contribute measurements only.
 
 ---
 
 ## Input Pipeline (`POST /api/extract` & `POST /api/analyze`)
 * **File Upload**: Accepts Microsoft Word (`.docx`) and Adobe PDF (`.pdf`) up to 10 MB.
-* **URL Extraction**: Server-side article extraction via `@mozilla/readability` and `jsdom` with 8s timeout and 10 MB limit.
+* **URL Extraction**: Server-side article extraction via `@mozilla/readability` and `jsdom` with an 8 s overall deadline (all redirects included) and a 10 MB limit.
+* **PDF**: visual lines are re-flowed into paragraphs so the paragraph breakdown matches .docx and pasted text.
+* **Errors**: user and upstream faults return 4xx/502 with generic messages (no internal library errors).
 * **Minimum Length**: Requires at least 250 words for reliable statistical significance.
-* **Language Support**: English-first with `franc-min` detection; Arabic and RTL support planned for subsequent phases.
+* **Language Support**: English only. Other languages (detected with `franc-min`) get a visible warning; Arabic and RTL support are planned.
 
 ---
 

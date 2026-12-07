@@ -44,7 +44,7 @@
 .dark {
   --color-primary: #4da8da;
   --color-primary-dark: #3a9bd8;
-  --color-primary-light: #1e3a4d;
+  --color-primary-light: #183044; /* 5.13:1 with --color-primary (WCAG AA) */
   --color-accent: #e8c547;
   --color-accent-dark: #d4b03a;
   --color-bg: #0f1720;

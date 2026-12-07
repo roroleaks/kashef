@@ -31,14 +31,14 @@ function streamRequest(url: string, totalBytes: number, contentType: string) {
     method: 'POST',
     headers: { 'content-type': contentType },
     body: stream,
-    // @ts-expect-error Node's fetch needs duplex for streaming bodies
+    // Node's fetch needs duplex for streaming bodies
     duplex: 'half',
   });
 }
 
 function fileRequest(url: string, name: string, bytes: Uint8Array, type: string) {
   const form = new FormData();
-  form.append('file', new File([bytes], name, { type }));
+  form.append('file', new File([bytes as BlobPart], name, { type }));
   return new NextRequest(url, { method: 'POST', body: form });
 }
 

@@ -18,6 +18,7 @@ import {
   ChevronUp,
   Sparkles,
   BookOpen,
+  Languages,
   ShieldCheck,
   FileCheck2,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ type ParagraphFilter = 'all' | 'ai' | 'mixed' | 'human';
 interface ApiResponse {
   success: boolean;
   source?: string;
+  sourceKind?: 'text' | 'file' | 'url';
   wordCount?: number;
   language?: string;
   isEnglish?: boolean;
@@ -46,6 +48,42 @@ Results: A total of 480 participants underwent randomization, with 242 allocated
 
 Conclusions: Among pregnant women with gestational diabetes inadequately controlled by dietary modification, metformin demonstrated comparable perinatal safety outcomes while attenuating maternal gestational weight gain compared to standard insulin therapy. Longitudinal pediatric follow-up remains warranted to evaluate long-term metabolic trajectories.`;
 
+const TABS: { id: TabType; label: string; hint: string; Icon: typeof UploadCloud }[] = [
+  { id: 'upload', label: 'Upload Document', hint: '.docx, .pdf', Icon: UploadCloud },
+  { id: 'url', label: 'Article URL', hint: 'Web page', Icon: Globe },
+  { id: 'paste', label: 'Pasted Text', hint: '≥ 250 words', Icon: FileText },
+];
+
+const DECISIVE_LABELS = ['Likely human', 'Mixed / uncertain', 'Likely AI-assisted'];
+
+function labelTone(label: string): 'human' | 'ai' | 'mixed' | 'neutral' {
+  if (label === 'Likely human') return 'human';
+  if (label === 'Likely AI-assisted') return 'ai';
+  if (label === 'Mixed / uncertain') return 'mixed';
+  return 'neutral';
+}
+
+const TONE_PILL: Record<string, string> = {
+  human: 'bg-[var(--color-ai-human-bg)] text-[var(--color-ai-human)] border-[var(--color-ai-human-border)]',
+  ai: 'bg-[var(--color-ai-high-bg)] text-[var(--color-ai-high)] border-[var(--color-ai-high-border)]',
+  mixed: 'bg-[var(--color-ai-mixed-bg)] text-[var(--color-ai-mixed)] border-[var(--color-ai-mixed-border)]',
+  neutral: 'bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 border-gray-300 dark:border-gray-700',
+};
+
+const TONE_BAR: Record<string, string> = {
+  human: 'bg-[var(--color-ai-human)]',
+  ai: 'bg-[var(--color-ai-high)]',
+  mixed: 'bg-[var(--color-ai-mixed)]',
+  neutral: 'bg-slate-500 dark:bg-slate-400',
+};
+
+const TONE_CARD: Record<string, string> = {
+  human: 'border-[var(--color-ai-human-border)] bg-[var(--color-ai-human-bg)]/25',
+  ai: 'border-[var(--color-ai-high-border)] bg-[var(--color-ai-high-bg)]/25',
+  mixed: 'border-[var(--color-ai-mixed-border)] bg-[var(--color-ai-mixed-bg)]/25',
+  neutral: 'border-[var(--color-border)] bg-[var(--color-bg)]/40',
+};
+
 export const InputTabs: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('upload');
   const [urlInput, setUrlInput] = useState('');
@@ -53,8 +91,6 @@ export const InputTabs: React.FC = () => {
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState('');
-  const [loadingStep, setLoadingStep] = useState(1);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<ApiResponse | null>(null);
 
@@ -66,6 +102,27 @@ export const InputTabs: React.FC = () => {
   const [summaryCopied, setSummaryCopied] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Record<TabType, HTMLButtonElement | null>>({ upload: null, url: null, paste: null });
+
+  const selectTab = (tab: TabType) => {
+    setActiveTab(tab);
+    setErrorMessage(null);
+  };
+
+  // WAI-ARIA tabs pattern: arrow keys, Home and End move between tabs (roving tabindex)
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    const ids = TABS.map((t) => t.id);
+    const current = ids.indexOf(activeTab);
+    let next: number | null = null;
+    if (e.key === 'ArrowRight') next = (current + 1) % ids.length;
+    else if (e.key === 'ArrowLeft') next = (current - 1 + ids.length) % ids.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = ids.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    selectTab(ids[next]);
+    tabRefs.current[ids[next]]?.focus();
+  };
 
   // Word & character counts for textarea
   const textWordCount = useMemo(() => {
@@ -75,34 +132,20 @@ export const InputTabs: React.FC = () => {
   const textCharCount = pastedText.length;
   const wordCountProgress = Math.min(100, Math.round((textWordCount / 250) * 100));
 
-  // Reset state for new analysis
+  // Reset for a new analysis. Pasted text and the URL are kept so they can be edited and re-run.
   const handleReset = () => {
     setResult(null);
     setErrorMessage(null);
     setSelectedFileName(null);
-    setUrlInput('');
-    setPastedText('');
     setParagraphFilter('all');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Helper to send analysis request with progressive loading simulation
+  // Sends the analysis request. No fake progress steps: the server answers in one pass.
   const submitAnalysis = async (body: FormData | string, isFormData: boolean) => {
     setIsLoading(true);
     setErrorMessage(null);
     setResult(null);
-    setLoadingStep(1);
-    setLoadingMessage('Ingesting document into volatile RAM...');
-
-    const timer1 = setTimeout(() => {
-      setLoadingStep(2);
-      setLoadingMessage('Computing syntactic burstiness & lexical diversity...');
-    }, 700);
-
-    const timer2 = setTimeout(() => {
-      setLoadingStep(3);
-      setLoadingMessage('Aggregating signal evidence matrices...');
-    }, 1500);
 
     try {
       const response = await fetch('/api/analyze', {
@@ -134,8 +177,6 @@ export const InputTabs: React.FC = () => {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMessage(msg);
     } finally {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
       setIsLoading(false);
     }
   };
@@ -237,18 +278,23 @@ export const InputTabs: React.FC = () => {
     const an = result.analysis;
     const low = Math.round(an.score[0] * 100);
     const high = Math.round(an.score[1] * 100);
-    const markdown = `# Kashef Analysis Summary Report
+    const verdictLine =
+      an.label === 'Not classified'
+        ? '- **Verdict**: none issued (descriptive stylometry only; thresholds are not calibrated)'
+        : `- **Verdict**: ${an.label} (uncalibrated)`;
+    const markdown = `# Kashef Analysis Summary
 - **Source**: ${result.source || selectedFileName || 'Document'}
 - **Word Count**: ${result.wordCount || 'N/A'} words
-- **Verdict**: ${an.label} (${low}% – ${high}% estimated probability range)
-- **Confidence**: ${Math.round(an.confidence * 100)}%
-- **Engine**: ${an.engineId || 'engine-a-statistical'}
+${verdictLine}
+- **Heuristic score band**: ${low} – ${high} (0 = human-like signals, 100 = machine-like signals; not a probability)
+- **Signal agreement**: ${Math.round(an.confidence * 100)}%
+- **Engine**: ${an.engineId || 'engine-a-statistical'}${result.warning ? `\n- **Warning**: ${result.warning}` : ''}
 
 ## Key Evidence Signals:
 ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (${sig.direction.toUpperCase()}) — ${sig.reason}`).join('\n')}
 
 ---
-*Disclaimer: Reference aid — does not replace human editorial judgement. Results are probabilistic indicators and must never be the sole basis for academic or disciplinary determinations.*`;
+*Disclaimer: Reference aid only. Kashef's measurements are not calibrated detectors and must never be the sole basis for academic or disciplinary decisions.*`;
 
     navigator.clipboard.writeText(markdown);
     setSummaryCopied(true);
@@ -263,6 +309,8 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
   };
 
   const analysis = result?.analysis;
+  const hasVerdict = analysis ? DECISIVE_LABELS.includes(analysis.label) : false;
+  const paragraphsHaveVerdicts = analysis?.paragraphs.some((p) => DECISIVE_LABELS.includes(p.label)) ?? false;
 
   // Filtered paragraphs
   const filteredParagraphs = useMemo(() => {
@@ -278,7 +326,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
     <div className="w-full space-y-6">
       {/* Live Region for Screen Readers */}
       <div id="analysis-status-region" role="status" aria-live="polite" className="visually-hidden">
-        {isLoading ? loadingMessage : errorMessage ? `Error: ${errorMessage}` : result ? 'Analysis complete' : ''}
+        {isLoading ? 'Analyzing document…' : errorMessage ? `Error: ${errorMessage}` : result ? 'Analysis complete' : ''}
       </div>
 
       {/* Input Selection Tabs */}
@@ -288,59 +336,33 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
           aria-label="Document input sources"
           className="flex flex-row border border-[var(--color-border)] rounded-2xl overflow-hidden bg-[var(--color-bg)] p-1.5 shadow-xs"
         >
-          <button
-            type="button"
-            role="tab"
-            id="tab-upload"
-            aria-selected={activeTab === 'upload'}
-            aria-controls="tabpanel-upload"
-            onClick={() => { setActiveTab('upload'); setErrorMessage(null); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3 px-3 sm:px-5 min-h-[46px] text-xs sm:text-sm font-semibold rounded-xl transition-all cursor-pointer ${
-              activeTab === 'upload'
-                ? 'bg-[var(--color-surface)] text-[var(--color-primary)] shadow-sm border border-[var(--color-border)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <UploadCloud className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Upload Document</span>
-            <span className="hidden md:inline text-[11px] font-normal px-1.5 py-0.5 rounded bg-[var(--color-bg)] text-[var(--color-text-muted)]">.docx, .pdf</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-url"
-            aria-selected={activeTab === 'url'}
-            aria-controls="tabpanel-url"
-            onClick={() => { setActiveTab('url'); setErrorMessage(null); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3 px-3 sm:px-5 min-h-[46px] text-xs sm:text-sm font-semibold rounded-xl transition-all cursor-pointer ${
-              activeTab === 'url'
-                ? 'bg-[var(--color-surface)] text-[var(--color-primary)] shadow-sm border border-[var(--color-border)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Article URL</span>
-            <span className="hidden md:inline text-[11px] font-normal px-1.5 py-0.5 rounded bg-[var(--color-bg)] text-[var(--color-text-muted)]">Web Page</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            id="tab-paste"
-            aria-selected={activeTab === 'paste'}
-            aria-controls="tabpanel-paste"
-            onClick={() => { setActiveTab('paste'); setErrorMessage(null); }}
-            className={`flex-1 flex items-center justify-center gap-2 py-3 px-3 sm:px-5 min-h-[46px] text-xs sm:text-sm font-semibold rounded-xl transition-all cursor-pointer ${
-              activeTab === 'paste'
-                ? 'bg-[var(--color-surface)] text-[var(--color-primary)] shadow-sm border border-[var(--color-border)]'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Pasted Text</span>
-            <span className="hidden md:inline text-[11px] font-normal px-1.5 py-0.5 rounded bg-[var(--color-bg)] text-[var(--color-text-muted)]">&ge; 250 words</span>
-          </button>
+          {TABS.map(({ id, label, hint, Icon }) => (
+            <button
+              key={id}
+              ref={(el) => {
+                tabRefs.current[id] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${id}`}
+              aria-selected={activeTab === id}
+              aria-controls={`tabpanel-${id}`}
+              tabIndex={activeTab === id ? 0 : -1}
+              onClick={() => selectTab(id)}
+              onKeyDown={handleTabKeyDown}
+              className={`flex-1 flex items-center justify-center gap-2 py-3 px-3 sm:px-5 min-h-[46px] text-sm font-semibold rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] ${
+                activeTab === id
+                  ? 'bg-[var(--color-surface)] text-[var(--color-primary)] shadow-sm border border-[var(--color-border)]'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{label}</span>
+              <span className="hidden md:inline text-xs font-normal px-1.5 py-0.5 rounded bg-[var(--color-bg)] text-[var(--color-text-muted)]">
+                {hint}
+              </span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -350,11 +372,12 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
           <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
           <div className="flex-1">
             <p className="font-semibold text-sm">Analysis Request Notice</p>
-            <p className="text-xs mt-0.5 opacity-90 leading-relaxed">{errorMessage}</p>
+            <p className="text-sm mt-0.5 opacity-90 leading-relaxed">{errorMessage}</p>
           </div>
           <button
             type="button"
             onClick={() => setErrorMessage(null)}
+            aria-label="Dismiss error"
             className="text-xs font-semibold px-2 py-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors cursor-pointer"
           >
             Dismiss
@@ -362,33 +385,17 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
         </div>
       )}
 
-      {/* Loading Progress State */}
+      {/* Loading State */}
       {isLoading && (
-        <div className="card p-8 sm:p-10 text-center space-y-5 animate-in fade-in duration-200">
+        <div className="card p-8 sm:p-10 text-center space-y-4 animate-in fade-in duration-200">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--color-primary-light)] text-[var(--color-primary)] flex items-center justify-center shadow-inner">
-            <Loader2 className="w-7 h-7 animate-spin" />
+            <Loader2 className="w-7 h-7 animate-spin" aria-hidden="true" />
           </div>
           <div className="max-w-md mx-auto space-y-1.5">
-            <h3 className="text-base font-bold text-[var(--color-text)]">
-              {loadingMessage}
-            </h3>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Executing zero-retention analysis in volatile serverless memory
+            <h3 className="text-base font-bold text-[var(--color-text)]">Analyzing document…</h3>
+            <p className="text-sm text-[var(--color-text-muted)]">
+              Text is processed in memory and is not stored by Kashef.
             </p>
-          </div>
-
-          {/* Stepper indicator */}
-          <div className="flex items-center justify-center gap-2 max-w-xs mx-auto pt-2">
-            {[1, 2, 3].map((step) => (
-              <div
-                key={step}
-                className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
-                  loadingStep >= step
-                    ? 'bg-[var(--color-primary)]'
-                    : 'bg-[var(--color-border)]'
-                }`}
-              />
-            ))}
           </div>
         </div>
       )}
@@ -421,27 +428,27 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                   Drag and drop your manuscript file here, or browse
                 </h3>
                 <p className="text-xs text-[var(--color-text-muted)] mb-5 max-w-md mx-auto leading-relaxed">
-                  Accepts Microsoft Word (<strong>.docx</strong>) and Adobe PDF (<strong>.pdf</strong>) up to 10 MB. Files are read solely in volatile RAM.
+                  Accepts Microsoft Word (<strong>.docx</strong>) and Adobe PDF (<strong>.pdf</strong>) up to 10 MB. Files are processed in memory and not stored by Kashef.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <label
-                    htmlFor="file-upload-input"
-                    className="inline-flex items-center justify-center px-6 py-2.5 min-h-[44px] rounded-xl bg-[#1a5c8a] dark:bg-[#4da8da] text-white dark:text-[#0f1720] text-xs font-bold shadow-md shadow-[#1a5c8a]/20 cursor-pointer hover:opacity-95 transition-all"
-                  >
-                    Choose Document File
-                  </label>
                   <input
                     ref={fileInputRef}
                     id="file-upload-input"
                     type="file"
                     accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     onChange={onFileInputChange}
-                    className="visually-hidden"
+                    className="visually-hidden peer"
                   />
+                  <label
+                    htmlFor="file-upload-input"
+                    className="inline-flex items-center justify-center px-6 py-2.5 min-h-[44px] rounded-xl bg-[#1a5c8a] dark:bg-[#4da8da] text-white dark:text-[#0f1720] text-sm font-bold shadow-md shadow-[#1a5c8a]/20 cursor-pointer hover:opacity-95 transition-all peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-[var(--color-primary)] peer-focus-visible:ring-offset-[var(--color-surface)]"
+                  >
+                    Choose Document File
+                  </label>
                 </div>
 
-                <div className="flex items-center justify-center gap-3 mt-6 text-[11px] text-[var(--color-text-muted)]">
+                <div className="flex items-center justify-center gap-3 mt-6 text-xs text-[var(--color-text-muted)]">
                   <span className="px-2 py-0.5 rounded bg-[var(--color-surface)] border border-[var(--color-border)] font-medium">DOCX (Mammoth)</span>
                   <span className="px-2 py-0.5 rounded bg-[var(--color-surface)] border border-[var(--color-border)] font-medium">PDF (Text Layer)</span>
                   <span className="px-2 py-0.5 rounded bg-[var(--color-surface)] border border-[var(--color-border)] font-medium">Max 10 MB</span>
@@ -495,18 +502,18 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
 
               {/* Sample Quick URLs */}
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-semibold text-[var(--color-text-muted)]">Try sample:</span>
+                <span className="text-xs font-semibold text-[var(--color-text-muted)]">Try sample:</span>
                 <button
                   type="button"
                   onClick={() => handleLoadSampleUrl('https://en.wikipedia.org/wiki/Gestational_diabetes')}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] hover:text-[var(--color-primary)] border border-[var(--color-border)] transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] hover:text-[var(--color-primary)] border border-[var(--color-border)] transition-colors cursor-pointer"
                 >
                   Wikipedia: Gestational Diabetes
                 </button>
                 <button
                   type="button"
                   onClick={() => handleLoadSampleUrl('https://en.wikipedia.org/wiki/Preeclampsia')}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] hover:text-[var(--color-primary)] border border-[var(--color-border)] transition-colors cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-[var(--color-bg)] hover:bg-[var(--color-primary-light)] hover:text-[var(--color-primary)] border border-[var(--color-border)] transition-colors cursor-pointer"
                 >
                   Wikipedia: Preeclampsia
                 </button>
@@ -515,7 +522,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
               <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[var(--color-bg)] border border-[var(--color-border)] text-xs text-[var(--color-text-muted)] leading-relaxed">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  <strong>SSRF-Hardened Ingestion:</strong> Targets are vetted against private/internal subnets with DNS-rebinding pinning, max 3 redirect hops, 8s timeout, and 10 MB payload limits.
+                  <strong>Safe fetching:</strong> private and internal addresses are blocked, DNS answers are pinned, and fetches are limited to 3 redirects, 8 seconds in total and 10 MB.
                 </span>
               </div>
             </form>
@@ -539,7 +546,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                     <button
                       type="button"
                       onClick={handleLoadSampleText}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-primary)] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)] hover:underline cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3" />
                       <span>Load Sample Abstract (270 words)</span>
@@ -552,7 +559,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                   rows={9}
                   value={pastedText}
                   onChange={(e) => setPastedText(e.target.value)}
-                  placeholder="Paste academic manuscript excerpt or paper text here for multi-signal statistical evaluation (minimum 250 words)..."
+                  placeholder="Paste the text to analyze here (minimum 250 words)…"
                   className="w-full bg-[var(--color-bg)] focus:bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-3.5 text-sm text-[var(--color-text)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-border-focus)] transition-colors resize-y leading-relaxed font-sans"
                 />
 
@@ -566,14 +573,14 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       <span className="text-[var(--color-text-muted)]">• {textCharCount} chars</span>
                     </div>
 
-                    <div className="text-[11px] font-semibold">
+                    <div className="text-xs font-semibold">
                       {textWordCount >= 250 ? (
                         <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
                           <Check className="w-3 h-3" /> Minimum met
                         </span>
                       ) : (
                         <span className="text-[var(--color-text-muted)]">
-                          {250 - textWordCount} more words needed for reliable stylometry
+                          {250 - textWordCount} more words needed
                         </span>
                       )}
                     </div>
@@ -622,14 +629,17 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-xs">
             <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)] flex-wrap">
               <span className="inline-flex items-center gap-1.5 font-bold text-[var(--color-text)]">
-                <FileCheck2 className="w-4 h-4 text-[var(--color-primary)]" />
-                {result.source || selectedFileName || 'Analyzed Document'}
+                <FileCheck2 className="w-4 h-4 text-[var(--color-primary)]" aria-hidden="true" />
+                <span className="break-all">{result.source || selectedFileName || 'Analyzed document'}</span>
               </span>
               <span>•</span>
               <span className="font-semibold text-[var(--color-text)]">{result.wordCount} words</span>
               <span>•</span>
-              <span className="uppercase px-1.5 py-0.5 rounded bg-[var(--color-bg)] border border-[var(--color-border)] font-mono text-[10px]">
-                {result.language || 'eng'}
+              <span
+                className="uppercase px-1.5 py-0.5 rounded bg-[var(--color-bg)] border border-[var(--color-border)] font-mono text-xs"
+                title="Detected language (ISO 639-3)"
+              >
+                {result.language || 'und'}
               </span>
             </div>
 
@@ -667,7 +677,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
               <button
                 type="button"
                 onClick={handleReset}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--color-primary)] text-white hover:opacity-95 text-xs font-bold transition-all shadow-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--color-primary)] text-white dark:text-[#0f1720] hover:opacity-95 text-xs font-bold transition-all shadow-xs cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>New Analysis</span>
@@ -675,70 +685,90 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
             </div>
           </div>
 
-          {/* Primary Assessment Verdict Card */}
+          {/* Non-English warning (audit P3) */}
+          {result.warning && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-sm flex items-start gap-3"
+            >
+              <Languages className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="font-bold">Language not supported</p>
+                <p className="mt-0.5 leading-relaxed">
+                  {result.warning} The measurements below were designed for English and are unreliable for this text.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Assessment Card */}
           <div className="card space-y-6">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-[var(--color-border)]">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--color-text-muted)] mb-2">
-                  Probabilistic Authorship Classification
+              <div className="max-w-2xl">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[var(--color-text-muted)] mb-2">
+                  {hasVerdict ? 'Authorship estimate (uncalibrated)' : 'Stylometric profile'}
                 </p>
                 <div className="flex items-center gap-3 flex-wrap">
                   <span
-                    className={`inline-flex items-center px-4 py-2 rounded-full text-base font-extrabold border shadow-xs ${
-                      analysis.label === 'Likely human'
-                        ? 'bg-[var(--color-ai-human-bg)] text-[var(--color-ai-human)] border-[var(--color-ai-human-border)]'
-                        : analysis.label === 'Likely AI-assisted'
-                        ? 'bg-[var(--color-ai-high-bg)] text-[var(--color-ai-high)] border-[var(--color-ai-high-border)]'
-                        : 'bg-[var(--color-ai-mixed-bg)] text-[var(--color-ai-mixed)] border-[var(--color-ai-mixed-border)]'
-                    }`}
+                    className={`inline-flex items-center px-4 py-2 rounded-full text-base font-extrabold border shadow-xs ${TONE_PILL[labelTone(analysis.label)]}`}
                   >
-                    {analysis.label}
+                    {analysis.label === 'Not classified' ? 'No verdict: descriptive only' : analysis.label}
                   </span>
-                  <div className="text-xs text-[var(--color-text-muted)] space-x-2">
-                    <span>Statistical Confidence: <strong className="text-[var(--color-text)]">{Math.round(analysis.confidence * 100)}%</strong></span>
-                    <span>•</span>
-                    <span>Engine: <strong className="text-[var(--color-text)] font-mono text-[11px]">{analysis.engineId || 'engine-a-statistical'}</strong></span>
+                  <div className="text-sm text-[var(--color-text-muted)] space-x-2">
+                    <span title="How far the voting signals point the same way. Not a statistical confidence.">
+                      Signal agreement: <strong className="text-[var(--color-text)]">{Math.round(analysis.confidence * 100)}%</strong>
+                    </span>
+                    <span aria-hidden="true">•</span>
+                    <span>
+                      Engine: <strong className="text-[var(--color-text)] font-mono text-xs">{analysis.engineId || 'engine-a-statistical'}</strong>
+                    </span>
                   </div>
                 </div>
+                {!hasVerdict && analysis.label === 'Not classified' && (
+                  <p className="mt-3 text-sm text-[var(--color-text-muted)] leading-relaxed">
+                    Kashef does not label this text as human or AI. Its thresholds have not been calibrated on labelled
+                    data, and an independent check found the earlier rules could not tell AI text from human text.
+                    The measurements below describe the writing style only.
+                  </p>
+                )}
               </div>
 
               <div className="text-left lg:text-right bg-[var(--color-bg)] p-3.5 sm:p-4 rounded-xl border border-[var(--color-border)] self-start lg:self-auto min-w-[200px]">
-                <span className="text-[11px] uppercase font-bold text-[var(--color-text-muted)] block mb-1">
-                  Estimated AI Probability Range
+                <span className="text-xs uppercase font-bold text-[var(--color-text-muted)] block mb-1">
+                  Heuristic score band
                 </span>
                 <span className="text-2xl sm:text-3xl font-black text-[var(--color-text)] tracking-tight font-mono">
-                  {Math.round(analysis.score[0] * 100)}% – {Math.round(analysis.score[1] * 100)}%
+                  {Math.round(analysis.score[0] * 100)} – {Math.round(analysis.score[1] * 100)}
                 </span>
+                <span className="block text-xs text-[var(--color-text-muted)] mt-1">out of 100 · not a probability</span>
               </div>
             </div>
 
-            {/* Probability Scale Visualization */}
+            {/* Score band scale: markers at the 40 / 60 tier boundaries used for verdicts */}
             <div className="space-y-2">
-              <div className="flex justify-between text-[11px] font-semibold text-[var(--color-text-muted)]">
-                <span className="text-emerald-700 dark:text-emerald-400">0% – 35% Human Baseline</span>
-                <span className="text-amber-700 dark:text-amber-400">35% – 65% Mixed Transition</span>
-                <span className="text-rose-700 dark:text-rose-400">65% – 100% Machine Pacing</span>
+              <div className="flex justify-between text-xs font-semibold text-[var(--color-text-muted)]">
+                <span>0 · human-like signals</span>
+                <span>machine-like signals · 100</span>
               </div>
-              <div className="w-full h-3.5 bg-gray-200 dark:bg-gray-800 rounded-full relative overflow-hidden p-0.5">
-                {/* Visual zone dividers */}
-                <div className="absolute left-[35%] top-0 bottom-0 w-[1px] bg-black/10 dark:bg-white/10 z-10" />
-                <div className="absolute left-[65%] top-0 bottom-0 w-[1px] bg-black/10 dark:bg-white/10 z-10" />
-
-                {/* Score Range Highlight */}
+              <div
+                className="w-full h-3.5 bg-gray-200 dark:bg-gray-800 rounded-full relative overflow-hidden p-0.5"
+                role="img"
+                aria-label={`Heuristic score band from ${Math.round(analysis.score[0] * 100)} to ${Math.round(analysis.score[1] * 100)} out of 100`}
+              >
+                <div className="absolute left-[40%] top-0 bottom-0 w-[1px] bg-black/20 dark:bg-white/20 z-10" />
+                <div className="absolute left-[60%] top-0 bottom-0 w-[1px] bg-black/20 dark:bg-white/20 z-10" />
                 <div
-                  className={`h-full rounded-full transition-all duration-500 shadow-xs ${
-                    analysis.label === 'Likely human'
-                      ? 'bg-[var(--color-ai-human)]'
-                      : analysis.label === 'Likely AI-assisted'
-                      ? 'bg-[var(--color-ai-high)]'
-                      : 'bg-[var(--color-ai-mixed)]'
-                  }`}
+                  className={`h-full rounded-full transition-all duration-500 shadow-xs ${TONE_BAR[labelTone(analysis.label)]}`}
                   style={{
                     marginLeft: `${Math.round(analysis.score[0] * 100)}%`,
                     width: `${Math.max(4, Math.round((analysis.score[1] - analysis.score[0]) * 100))}%`,
                   }}
                 />
               </div>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                Summary of the two signals that vote (sentence-length variance and expressive punctuation). A wide band
+                means they disagree.
+              </p>
             </div>
 
             {/* Evaluated Proxy Evidence Signals Grid */}
@@ -746,7 +776,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
               <div className="flex items-center justify-between mb-4">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--color-text)] flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[var(--color-primary)]" />
-                  <span>Evaluated Stylometric Proxy Evidence ({analysis.evidence.length} Signals)</span>
+                  <span>Measurements ({analysis.evidence.length})</span>
                 </h4>
               </div>
 
@@ -757,11 +787,11 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                     className="p-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/60 hover:bg-[var(--color-bg)] transition-colors space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[var(--color-text)] capitalize">
+                      <span className="text-sm font-bold text-[var(--color-text)] capitalize">
                         {sig.name.replace(/_/g, ' ')}
                       </span>
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        className={`text-xs font-bold px-2 py-0.5 rounded-full shrink-0 ${
                           sig.direction === 'human'
                             ? 'bg-[var(--color-ai-human-bg)] text-[var(--color-ai-human)] border border-[var(--color-ai-human-border)]'
                             : sig.direction === 'ai'
@@ -773,6 +803,8 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                           ? 'Human-aligned'
                           : sig.direction === 'ai'
                           ? 'AI-aligned'
+                          : sig.provisionalScore === undefined
+                          ? 'Descriptive'
                           : 'Neutral'}
                       </span>
                     </div>
@@ -783,12 +815,12 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       </span>
                     </div>
 
-                    <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+                    <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">
                       {sig.reason}
                     </p>
 
                     {sig.benchmark && (
-                      <div className="text-[10px] text-[var(--color-text-muted)] pt-2 border-t border-[var(--color-border)]/60 font-mono">
+                      <div className="text-xs text-[var(--color-text-muted)] pt-2 border-t border-[var(--color-border)]/60 font-mono">
                         {sig.benchmark}
                       </div>
                     )}
@@ -803,16 +835,18 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--color-text)]">
-                      Granular Paragraph Breakdown ({analysis.paragraphs.length})
+                      Paragraphs ({analysis.paragraphs.length})
                     </h4>
                   </div>
 
                   {/* Paragraph Filter Tabs & Toggle */}
                   <div className="flex items-center gap-2 flex-wrap">
-                    <div className="flex items-center bg-[var(--color-bg)] p-1 rounded-lg border border-[var(--color-border)] text-[11px] font-semibold">
+                    {paragraphsHaveVerdicts && (
+                    <div className="flex items-center bg-[var(--color-bg)] p-1 rounded-lg border border-[var(--color-border)] text-xs font-semibold" role="group" aria-label="Filter paragraphs">
                       <button
                         type="button"
                         onClick={() => setParagraphFilter('all')}
+                        aria-pressed={paragraphFilter === 'all'}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           paragraphFilter === 'all'
                             ? 'bg-[var(--color-surface)] text-[var(--color-primary)] shadow-xs font-bold'
@@ -824,6 +858,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       <button
                         type="button"
                         onClick={() => setParagraphFilter('ai')}
+                        aria-pressed={paragraphFilter === 'ai'}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           paragraphFilter === 'ai'
                             ? 'bg-[var(--color-surface)] text-[var(--color-ai-high)] shadow-xs font-bold'
@@ -835,6 +870,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       <button
                         type="button"
                         onClick={() => setParagraphFilter('mixed')}
+                        aria-pressed={paragraphFilter === 'mixed'}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           paragraphFilter === 'mixed'
                             ? 'bg-[var(--color-surface)] text-[var(--color-ai-mixed)] shadow-xs font-bold'
@@ -846,6 +882,7 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       <button
                         type="button"
                         onClick={() => setParagraphFilter('human')}
+                        aria-pressed={paragraphFilter === 'human'}
                         className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                           paragraphFilter === 'human'
                             ? 'bg-[var(--color-surface)] text-[var(--color-ai-human)] shadow-xs font-bold'
@@ -855,21 +892,25 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                         Human ({analysis.paragraphs.filter((p) => p.label === 'Likely human').length})
                       </button>
                     </div>
+                    )}
 
                     <button
                       type="button"
                       onClick={() => setIsParagraphsExpanded(!isParagraphsExpanded)}
                       className="p-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] hover:bg-[var(--color-surface)] text-[var(--color-text-muted)] cursor-pointer"
-                      title={isParagraphsExpanded ? 'Collapse Paragraphs' : 'Expand Paragraphs'}
+                      aria-expanded={isParagraphsExpanded}
+                      aria-controls="paragraph-list"
+                      aria-label={isParagraphsExpanded ? 'Collapse paragraphs' : 'Expand paragraphs'}
+                      title={isParagraphsExpanded ? 'Collapse paragraphs' : 'Expand paragraphs'}
                     >
-                      {isParagraphsExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      {isParagraphsExpanded ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
 
                 {/* Paragraph Items */}
                 {isParagraphsExpanded && (
-                  <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1.5">
+                  <div id="paragraph-list" className="space-y-3 max-h-[520px] overflow-y-auto pr-1.5">
                     {filteredParagraphs.length === 0 ? (
                       <p className="text-xs text-[var(--color-text-muted)] py-4 text-center italic">
                         No paragraphs match the selected filter.
@@ -878,42 +919,29 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
                       filteredParagraphs.map((p, idx) => (
                         <div
                           key={p.index ?? idx}
-                          className={`p-4 rounded-xl border text-xs leading-relaxed transition-all ${
-                            p.label === 'Likely human'
-                              ? 'border-[var(--color-ai-human-border)] bg-[var(--color-ai-human-bg)]/25'
-                              : p.label === 'Likely AI-assisted'
-                              ? 'border-[var(--color-ai-high-border)] bg-[var(--color-ai-high-bg)]/25'
-                              : p.label === 'Insufficient evidence'
-                              ? 'border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/20'
-                              : 'border-[var(--color-ai-mixed-border)] bg-[var(--color-ai-mixed-bg)]/25'
-                          }`}
+                          className={`p-4 rounded-xl border text-sm leading-relaxed transition-all ${TONE_CARD[labelTone(p.label)]}`}
                         >
-                          <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                             <span className="font-bold text-[var(--color-text)]">
                               Paragraph #{p.index + 1} ({p.wordCount} words)
                             </span>
                             <div className="flex items-center gap-2">
-                              <span className="text-[11px] font-mono font-bold text-[var(--color-text)]">
-                                {Math.round(p.score[0] * 100)}% – {Math.round(p.score[1] * 100)}%
-                              </span>
+                              {p.label !== 'Insufficient evidence' && (
+                                <span className="text-xs font-mono font-bold text-[var(--color-text)]" title="Heuristic score band (not a probability)">
+                                  {Math.round(p.score[0] * 100)}–{Math.round(p.score[1] * 100)}
+                                </span>
+                              )}
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                  p.label === 'Likely human'
-                                    ? 'bg-[var(--color-ai-human-bg)] text-[var(--color-ai-human)]'
-                                    : p.label === 'Likely AI-assisted'
-                                    ? 'bg-[var(--color-ai-high-bg)] text-[var(--color-ai-high)]'
-                                    : p.label === 'Insufficient evidence'
-                                    ? 'bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300'
-                                    : 'bg-[var(--color-ai-mixed-bg)] text-[var(--color-ai-mixed)]'
-                                }`}
+                                className={`px-2 py-0.5 rounded-md text-xs font-bold border ${TONE_PILL[labelTone(p.label)]}`}
                               >
-                                {p.label}
+                                {p.label === 'Not classified' ? 'Descriptive' : p.label === 'Insufficient evidence' ? 'Too short' : p.label}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => handleCopyParagraph(p.text, p.index)}
                                 className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 text-[var(--color-text-muted)] cursor-pointer"
                                 title="Copy paragraph text"
+                                aria-label={`Copy paragraph ${p.index + 1}`}
                               >
                                 {copiedParagraphIdx === p.index ? (
                                   <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -939,31 +967,43 @@ ${an.evidence.map((sig) => `- **${sig.name.replace(/_/g, ' ')}**: ${sig.value} (
               <button
                 type="button"
                 onClick={() => setIsMethodologyOpen(!isMethodologyOpen)}
-                className="w-full flex items-center justify-between p-3.5 rounded-xl bg-[var(--color-bg)] hover:bg-[var(--color-bg)]/80 border border-[var(--color-border)] text-xs font-bold text-[var(--color-text)] transition-colors cursor-pointer"
+                aria-expanded={isMethodologyOpen}
+                aria-controls="methodology-panel"
+                className="w-full flex items-center justify-between p-3.5 rounded-xl bg-[var(--color-bg)] hover:bg-[var(--color-bg)]/80 border border-[var(--color-border)] text-sm font-bold text-[var(--color-text)] transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
                   <BookOpen className="w-4 h-4 text-[var(--color-primary)]" />
-                  <span>About the Method & Linguistic Benchmarks</span>
+                  <span>About the method</span>
                 </span>
-                {isMethodologyOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                {isMethodologyOpen ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
               </button>
 
               {isMethodologyOpen && (
-                <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] text-xs text-[var(--color-text-muted)] space-y-3 leading-relaxed animate-in fade-in">
+                <div
+                  id="methodology-panel"
+                  className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] text-sm text-[var(--color-text-muted)] space-y-3 leading-relaxed animate-in fade-in"
+                >
                   <p>
-                    <strong>Engine A (Statistical Stylometry):</strong> Evaluates sentence-length burstiness (variance &gt; 40 indicates human rhythm, &lt; 22 indicates machine pacing), Type-Token Ratio (lexical diversity), Hapax Legomena rate, bigram repetition, and function-word distributions.
+                    <strong>Engine A (stylometry):</strong> measures sentence-length variance, expressive punctuation
+                    (; : — ( ) ? !), moving-average type-token ratio, the share of once-only words, repeated three-word
+                    sequences (trigrams) and function-word density. Only the first two feed the score band; the other
+                    four are shown for reference because they did not separate human from AI text in an independent
+                    check. Engine A issues no human/AI verdict until it has been calibrated on a labelled benchmark.
                   </p>
                   <p>
-                    <strong>Engine B (Semantic Classification):</strong> When configured by server administrators, evaluates rhetorical markers, transitional predictability, and authorial voice via strict server-side zero-retention API endpoints.
+                    <strong>Engine B (language model, optional):</strong> when the server has an API key configured, a
+                    language model is asked for its opinion on rhetorical patterns and voice. Its verdict is not
+                    calibrated either. The text (up to 3,000 words) is sent to that provider, whose own retention terms
+                    apply.
                   </p>
                 </div>
               )}
 
               {/* Methodological Boundaries Advisory Box */}
-              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 text-xs space-y-1.5">
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 text-sm space-y-1.5">
                 <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>Methodological Boundaries & Disclaimers</span>
+                  <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Limitations</span>
                 </div>
                 <ul className="list-disc list-inside space-y-1 text-amber-800/90 dark:text-amber-300/90 leading-relaxed pl-1">
                   {analysis.limitations.map((lim, idx) => (

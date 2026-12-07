@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { THEME_INIT_SCRIPT } from '@/hooks/use-theme';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -9,14 +10,13 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Kashef — Probabilistic AI Authorship & Document Integrity Platform',
+  title: 'Kashef — Writing-Style Analysis',
   description:
-    'An evidence-grounded AI text estimation platform utilizing statistical proxy signals, language model classification, and transparent per-paragraph signal breakdown.',
+    'Descriptive stylometry for documents: sentence rhythm, punctuation, vocabulary and repetition measurements with a per-paragraph breakdown. No uncalibrated human/AI verdicts.',
   applicationName: 'Kashef',
   authors: [{ name: 'Dr. Raouf Roshdy', url: 'https://github.com/roroleaks' }],
   icons: {
-    icon: '/favicon.ico',
-    apple: '/app-icon.jpg',
+    icon: '/icon.svg',
   },
 };
 
@@ -26,7 +26,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" dir="ltr" className="scroll-smooth">
+    <html lang="en" dir="ltr" className="scroll-smooth" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="bg-[var(--color-bg)] text-[var(--color-text)] min-h-screen flex flex-col font-sans">
         <a 
           href="#main-content" 

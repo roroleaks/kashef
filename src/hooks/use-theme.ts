@@ -4,23 +4,42 @@ import { useEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'kashef-theme';
+export const THEME_STORAGE_KEY = 'kashef-theme';
+
+/**
+ * Inline script run in <head> before first paint, so dark-mode users never see a light flash.
+ * Kept as a string because it must execute before React hydrates.
+ */
+export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('${THEME_STORAGE_KEY}');if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}if(t==='dark')document.documentElement.classList.add('dark')}catch(e){}})();`;
+
+function readStoredTheme(): Theme | null {
+  try {
+    const v = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return v === 'light' || v === 'dark' ? v : null;
+  } catch {
+    return null; // storage disabled (private mode, blocked cookies)
+  }
+}
 
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>('light');
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY) as Theme | null;
+    // The init script has already applied the class; just sync React state with it
     const initial: Theme =
-      stored ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      readStoredTheme() ??
+      (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
     setTheme(initial);
-    document.documentElement.classList.toggle('dark', initial === 'dark');
   }, []);
 
   const applyTheme = (next: Theme) => {
     setTheme(next);
     document.documentElement.classList.toggle('dark', next === 'dark');
-    window.localStorage.setItem(STORAGE_KEY, next);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // ignore: theme still applies for this page view
+    }
   };
 
   return {

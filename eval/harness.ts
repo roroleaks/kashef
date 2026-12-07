@@ -25,6 +25,12 @@ export interface EvaluationMetrics {
   falsePositiveCount: number;
   falseNegativeRate: number; // AI classified as non-ai (human, mixed, or insufficient)
   falseNegativeCount: number;
+  /**
+   * Ranking quality of the heuristic score (band midpoint) for AI vs human samples:
+   * 0.5 = chance, 1.0 = perfect. null when either class is missing. Independent of verdict labels.
+   */
+  auc: number | null;
+  unclassifiedCount: number;
   isSmallSampleSize: boolean;
   isReliable: boolean;
   reliabilityCaveat: string;
@@ -33,7 +39,7 @@ export interface EvaluationMetrics {
 export interface SampleEvaluationResult {
   sample: LabeledSample;
   result: DetectionResult;
-  predictedClass: 'human' | 'ai' | 'mixed' | 'insufficient';
+  predictedClass: 'human' | 'ai' | 'mixed' | 'insufficient' | 'unclassified';
   isCorrect: boolean;
 }
 
@@ -65,11 +71,28 @@ function computeWilsonInterval(successes: number, total: number): [number, numbe
  * Maps DetectionLabel to evaluation ground-truth class.
  * Differentiates 'Insufficient evidence' from 'mixed'.
  */
-function labelToClass(label: string): 'human' | 'ai' | 'mixed' | 'insufficient' {
+function labelToClass(label: string): SampleEvaluationResult['predictedClass'] {
   if (label === 'Likely human') return 'human';
   if (label === 'Likely AI-assisted') return 'ai';
   if (label === 'Mixed / uncertain') return 'mixed';
+  if (label === 'Not classified') return 'unclassified';
   return 'insufficient';
+}
+
+/**
+ * Mann-Whitney AUC: probability that a random positive scores higher than a random negative
+ * (ties count one half).
+ */
+export function computeAuc(positiveScores: number[], negativeScores: number[]): number | null {
+  if (positiveScores.length === 0 || negativeScores.length === 0) return null;
+  let wins = 0;
+  for (const p of positiveScores) {
+    for (const n of negativeScores) {
+      if (p > n) wins += 1;
+      else if (p === n) wins += 0.5;
+    }
+  }
+  return Math.round((wins / (positiveScores.length * negativeScores.length)) * 1000) / 1000;
 }
 
 /**
@@ -149,6 +172,14 @@ export async function evaluateEngine(
     });
   }
 
+  const midpoint = (r: DetectionResult) => (r.score[0] + r.score[1]) / 2;
+  const scored = details.filter((d) => d.predictedClass !== 'insufficient');
+  const auc = computeAuc(
+    scored.filter((d) => d.sample.label === 'ai').map((d) => midpoint(d.result)),
+    scored.filter((d) => d.sample.label === 'human').map((d) => midpoint(d.result))
+  );
+  const unclassifiedCount = details.filter((d) => d.predictedClass === 'unclassified').length;
+
   const total = samples.length;
   const accuracy = total > 0 ? Math.round((correctCount / total) * 1000) / 1000 : 0;
   const insufficientRate = total > 0 ? Math.round((insufficientCount / total) * 1000) / 1000 : 0;
@@ -175,6 +206,8 @@ export async function evaluateEngine(
     falsePositiveCount,
     falseNegativeRate: fnr,
     falseNegativeCount,
+    auc,
+    unclassifiedCount,
     isSmallSampleSize,
     isReliable,
     reliabilityCaveat,

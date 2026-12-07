@@ -2,7 +2,7 @@
   "name": "kashef",
   "version": "1.0.0",
   "private": true,
-  "description": "Kashef — Probabilistic AI Authorship & Document Integrity Platform",
+  "description": "Kashef \u2014 Probabilistic AI Authorship & Document Integrity Platform",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -24,7 +24,8 @@
     "zod": "^4.6.7"
   },
   "overrides": {
-    "html-encoding-sniffer": "4.0.0"
+    "html-encoding-sniffer": "4.0.0",
+    "postcss": "$postcss"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",

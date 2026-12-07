@@ -20,9 +20,9 @@ export interface DetectorEngine {
 ### Response Payload Structure (`DetectionResult`)
 ```typescript
 export interface DetectionResult {
-  score: [number, number];       // Overall probability range [low, high], e.g. [0.68, 0.82]
-  label: DetectionLabel;         // 'Likely human' | 'Mixed / uncertain' | 'Likely AI-assisted' | 'Insufficient evidence'
-  confidence: number;            // Normalized confidence level (0.0 to 1.0)
+  score: [number, number];       // Heuristic score band [low, high] on 0-1 (NOT a probability)
+  label: DetectionLabel;         // 'Likely human' | 'Mixed / uncertain' | 'Likely AI-assisted' | 'Insufficient evidence' | 'Not classified'
+  confidence: number;            // Signal agreement 0-1 (NOT a statistical confidence)
   evidence: SignalEvidence[];    // Global diagnostic signals & benchmarks
   paragraphs: ParagraphAnalysis[]; // Granular per-paragraph scores & signals
   limitations: string[];         // Plain-language limitations notice array
@@ -37,7 +37,7 @@ export interface ParagraphAnalysis {
   text: string;
   index: number;
   wordCount: number;
-  score: [number, number];       // Local probability range [low, high]
+  score: [number, number];       // Paragraph heuristic score band [low, high]
   label: DetectionLabel;
   signals: SignalEvidence[];
 }
@@ -74,5 +74,5 @@ export interface ParagraphAnalysis {
 ## 4. Detection Engines Registered
 
 * `engine-a-statistical`: Heuristic stylometry (sentence-length variance, MATTR lexical diversity, hapax rate, n-gram repetition, punctuation diversity, function-word density).
-* `engine-b-llm`: Server-side LLM zero-retention classifier (semantic predictability, rhetorical markers, authorial voice).
+* `engine-b-llm`: Optional server-side LLM opinion (semantic predictability, rhetorical markers, authorial voice). Uncalibrated; provider retention terms apply.
 * `combiner`: Multi-engine consensus and score envelope range widening.
