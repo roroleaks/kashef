@@ -74,10 +74,25 @@ export function splitSentences(text: string): string[] {
   // Protect periods immediately preceding parenthetical exemplars e.g. "oranges. i.e. citrus"
   protectedText = protectedText.replace(/\.\s+(?=(?:i__DOT__e__DOT__|e__DOT__g__DOT__|ie|eg)\b)/gi, '__DOT__ ');
 
-  // 2. Protect single-dot scholarly/medical/honorific/corporate abbreviations
+  // 2a. Titles that always precede a name: protect unconditionally (case-sensitive).
+  protectedText = protectedText.replace(/\b(Dr|Mr|Mrs|Ms|Prof|St|Mt)\./g, '$1__DOT__');
+
+  // 2b. Abbreviations that can also END a sentence ("…pears, etc. Then…", "Acme Co. The pay…",
+  // "The answer was no. We left."): protect only when the next character shows the sentence
+  // continues — a lowercase letter, a digit, an opening parenthesis or a comma. Case-sensitive, so
+  // the ordinary word "no" is never treated as the abbreviation "No.".
   protectedText = protectedText.replace(
-    /\b(Dr|Mr|Mrs|Ms|Prof|vs|eg|ie|al|approx|dept|vol|no|fig|ref|Jr|Sr|St|Mt|etc|cf|pp|Inc|Ltd|Co|No|Ph|MD|BA|MA|MS|PhD)\./gi,
+    /\b(vs|eg|ie|al|approx|Approx|dept|Dept|vol|Vol|fig|Fig|ref|Ref|Jr|Sr|etc|cf|pp|Inc|Ltd|Co|No|Ph|MD|BA|MA|MS|PhD)\.(?=\s*(?:[a-z0-9(,]|$))/g,
     '$1__DOT__'
+  );
+  // "No. 5", "Fig. 2", "Vol. 3": number abbreviations followed by a digit
+  protectedText = protectedText.replace(/\b(No|Fig|Vol|Ref|pp)\.(?=\s+\d)/g, '$1__DOT__');
+
+  // 2c. Sentence-initial abbreviations ("Jr. Smith arrived. Inc. announced…"): when the abbreviation
+  // starts the text or follows a sentence boundary it cannot itself end a sentence.
+  protectedText = protectedText.replace(
+    /(^|[.?!]\s+)(Jr|Sr|Inc|Ltd|Co|etc|cf)\./g,
+    '$1$2__DOT__'
   );
 
   // 3. Protect initials (e.g., "R. Roshdy", "J. K. Rowling")

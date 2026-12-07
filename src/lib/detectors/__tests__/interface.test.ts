@@ -284,7 +284,7 @@ describe('Step 2: Multi-Engine Combiner & Range Widening', () => {
     // Limitation note should mention that 1 engine was excluded
     expect(
       combined.limitations.some((lim) =>
-        lim.includes('returned insufficient evidence and were excluded')
+        lim.includes('issued no verdict and were excluded')
       )
     ).toBe(true);
   });

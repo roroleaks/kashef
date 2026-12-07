@@ -8,6 +8,9 @@ export const DetectionLabelSchema = z.enum([
   'Mixed / uncertain',
   'Likely AI-assisted',
   'Insufficient evidence',
+  // Descriptive stylometry only: the engine measured the text but issues no authorship verdict
+  // because its thresholds have not been calibrated on a labelled benchmark.
+  'Not classified',
 ]);
 export type DetectionLabel = z.infer<typeof DetectionLabelSchema>;
 
@@ -45,11 +48,16 @@ export type ParagraphAnalysis = z.infer<typeof ParagraphAnalysisSchema>;
 
 /**
  * Main Detection Result schema validated via Zod.
- * Scores are strictly 0.0 - 1.0 probability ranges [low, high].
+ * `score` is a heuristic score band [low, high] on a 0.0 - 1.0 scale. It is not a calibrated
+ * probability: no engine in this repository has been fitted on labelled data.
  */
 export const DetectionResultSchema = z.object({
   score: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]),
   label: DetectionLabelSchema,
+  /**
+   * Agreement between the voting signals (0 = they cancel out, 1 = all point the same way).
+   * This is NOT a calibrated statistical confidence or probability.
+   */
   confidence: z.number().min(0).max(1),
   evidence: z.array(SignalEvidenceSchema),
   paragraphs: z.array(ParagraphAnalysisSchema),

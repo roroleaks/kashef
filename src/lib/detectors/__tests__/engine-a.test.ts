@@ -87,17 +87,47 @@ describe('Step 3: Engine A — Statistical Signals & Heuristics', () => {
     expect(shortPara?.signals[0].reason).toContain('Insufficient text: paragraph has');
   });
 
-  it('detects natural burstiness in human prose yielding Likely human or Mixed', async () => {
-    const result = await engineA.analyze(humanProse);
-    expect(['Likely human', 'Mixed / uncertain']).toContain(result.label);
-    expect(result.score[0]).toBeLessThanOrEqual(result.score[1]);
-    expect(result.score[0]).toBeLessThan(0.5);
+  it('issues no authorship verdict (descriptive stylometry only) for documents or paragraphs', async () => {
+    for (const text of [humanProse, aiProse]) {
+      const result = await engineA.analyze(text);
+      expect(result.label).toBe('Not classified');
+      for (const p of result.paragraphs) {
+        expect(['Not classified', 'Insufficient evidence']).toContain(p.label);
+      }
+      expect(result.limitations.some((l) => l.startsWith('No authorship verdict'))).toBe(true);
+    }
   });
 
-  it('detects uniform sentence lengths and repetitive n-grams in synthetic AI prose', async () => {
-    const result = await engineA.analyze(aiProse);
-    expect(['Likely AI-assisted', 'Mixed / uncertain']).toContain(result.label);
-    expect(result.score[1]).toBeGreaterThanOrEqual(0.55);
+  it('only sentence-length variance and punctuation vote; the other four signals are descriptive', async () => {
+    const result = await engineA.analyze(humanProse);
+    for (const name of ['type_token_ratio', 'hapax_legomena_rate', 'ngram_repetition', 'function_word_profile']) {
+      const sig = result.evidence.find((e) => e.name === name);
+      expect(sig?.direction).toBe('neutral');
+      expect(sig?.provisionalScore).toBeUndefined();
+    }
+  });
+
+  it('confidence reflects signal agreement and is not a constant', async () => {
+    const uniform = await engineA.analyze(aiProse); // flat lengths, no expressive punctuation
+    const human = await engineA.analyze(humanProse);
+    const confidences = new Set([uniform.confidence, human.confidence]);
+    expect(uniform.confidence).toBe(1);
+    expect(confidences.size).toBeGreaterThan(1);
+  });
+
+  it('places uniform, unpunctuated prose higher on the heuristic band than bursty prose', async () => {
+    const ai = await engineA.analyze(aiProse);
+    const human = await engineA.analyze(humanProse);
+    expect(ai.score[0] + ai.score[1]).toBeGreaterThan(human.score[0] + human.score[1]);
+  });
+
+  it('A3/length: hapax rate and trigram repetition do not grow with document length', async () => {
+    const short = await engineA.analyze(humanProse);
+    const long = await engineA.analyze(Array(20).fill(humanProse).join('\n\n'));
+    const get = (r: typeof short, n: string) => r.evidence.find((e) => e.name === n)?.value as number;
+    // Old implementation: hapax divided by min(words, 500) and kept growing; now bounded in [0, 1]
+    expect(get(long, 'hapax_legomena_rate')).toBeLessThanOrEqual(1);
+    expect(Math.abs(get(long, 'hapax_legomena_rate') - get(short, 'hapax_legomena_rate'))).toBeLessThan(0.25);
   });
 
   // GROUP A: Unicode Tokenizer Tests
@@ -154,6 +184,16 @@ describe('Step 3: Engine A — Statistical Signals & Heuristics', () => {
     expect(s8).toEqual(['The p-value was 0.04.', 'Significant!']);
   });
 
+  it('B2: abbreviation protection is case-sensitive and does not swallow real sentence endings', () => {
+    expect(splitSentences('The answer was no. We left early.')).toHaveLength(2);
+    expect(splitSentences('We bought apples, pears, etc. Then we went home.')).toHaveLength(2);
+    expect(splitSentences('He works at Acme Co. The pay is good.')).toHaveLength(2);
+    // Still protected where the sentence clearly continues
+    expect(splitSentences('Smith et al. (2020) found it. Smith et al. reported this.')).toHaveLength(2);
+    expect(splitSentences('See No. 5 for details. Next.')).toHaveLength(2);
+    expect(splitSentences('Prices rose, etc., as expected. Fine.')).toHaveLength(2);
+  });
+
   // GROUP C: Paragraph Splitter Fallback
   it('C2: splits single newline separated lines into separate paragraphs', () => {
     const paras = splitParagraphs('Short line one.\nShort line two.\nShort line three.');
@@ -175,7 +215,7 @@ describe('Step 3: Engine A — Statistical Signals & Heuristics', () => {
     expect(varSignal?.reason).toContain('Insufficient sentence diversity');
   });
 
-  it('D2: function word density at 0.419 and 0.421 evaluate consistently', async () => {
+  it('D2: function word density at 0.419 and 0.421 is reported consistently and does not vote', async () => {
     // Both 0.419 and 0.421 round to 0.42 and land in the typical AI range
     const fwWordsA = Array(419).fill('the');
     const contentWordsA = Array(581).fill('hospital');
@@ -193,8 +233,7 @@ describe('Step 3: Engine A — Statistical Signals & Heuristics', () => {
 
     expect(fwSigA?.value).toBe(0.419);
     expect(fwSigB?.value).toBe(0.421);
-    expect(fwSigA?.direction).toBe('ai');
-    expect(fwSigB?.direction).toBe('ai');
-    expect(fwSigA?.direction).toBe(fwSigB?.direction);
+    expect(fwSigA?.direction).toBe('neutral');
+    expect(fwSigB?.direction).toBe('neutral');
   });
 });

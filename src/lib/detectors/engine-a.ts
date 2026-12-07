@@ -6,7 +6,7 @@ import {
   ParagraphAnalysis,
   DetectionLabel,
 } from './types';
-import { THRESHOLDS } from './config/thresholds';
+import { THRESHOLDS, ENGINE_A_ISSUES_VERDICTS } from './config/thresholds';
 import { splitParagraphs, splitSentences, tokenizeWords } from './utils';
 
 const COMMON_FUNCTION_WORDS = new Set([
@@ -65,55 +65,77 @@ function computeTypeTokenRatio(words: string[]): number {
 }
 
 /**
- * Computes length-normalized hapax legomena rate (hapax count normalized per effective document length, capped at 500 words)
- * to counteract Zipfian vocabulary saturation in longer documents.
+ * Splits a token list into consecutive, non-overlapping windows of `size` tokens.
+ * A trailing remainder shorter than half a window is merged into the previous window so that
+ * every window has a comparable sample size. Texts shorter than one window form a single window.
  */
-function computeHapaxRate(words: string[]): number {
+function windowsOf(words: string[], size: number): string[][] {
+  if (words.length <= size) return [words];
+  const windows: string[][] = [];
+  for (let i = 0; i < words.length; i += size) {
+    windows.push(words.slice(i, i + size));
+  }
+  const last = windows[windows.length - 1];
+  if (windows.length > 1 && last.length < size / 2) {
+    windows.pop();
+    windows[windows.length - 1] = windows[windows.length - 1].concat(last);
+  }
+  return windows;
+}
+
+function hapaxProportion(words: string[]): number {
   if (words.length === 0) return 0;
   const counts = new Map<string, number>();
-  for (const w of words) {
-    counts.set(w, (counts.get(w) || 0) + 1);
-  }
-
-  let hapaxCount = 0;
-  for (const count of counts.values()) {
-    if (count === 1) hapaxCount++;
-  }
-
-  const effectiveLength = Math.min(words.length, 500);
-  return Math.round((hapaxCount / effectiveLength) * 1000) / 1000;
+  for (const w of words) counts.set(w, (counts.get(w) || 0) + 1);
+  let hapax = 0;
+  for (const c of counts.values()) if (c === 1) hapax++;
+  return hapax / words.length;
 }
 
 /**
- * Computes N-Gram repetition rate for trigrams (repeated trigrams / total trigrams).
+ * Hapax legomena rate, length-independent: the mean share of once-only words per 500-word window.
+ * (The previous version divided the whole-document hapax count by min(words, 500), so the value
+ * grew without bound on long documents.)
  */
-function computeNgramRepetition(words: string[], n: number = 3): number {
+function computeHapaxRate(words: string[]): number {
+  if (words.length === 0) return 0;
+  const ws = windowsOf(words, 500);
+  const mean = ws.reduce((acc, w) => acc + hapaxProportion(w), 0) / ws.length;
+  return Math.round(mean * 1000) / 1000;
+}
+
+function trigramRepetition(words: string[], n: number): number {
   if (words.length < n + 1) return 0;
   const totalNgrams = words.length - n + 1;
   const seen = new Set<string>();
   let duplicates = 0;
-
   for (let i = 0; i <= words.length - n; i++) {
     const gram = words.slice(i, i + n).join(' ');
-    if (seen.has(gram)) {
-      duplicates++;
-    } else {
-      seen.add(gram);
-    }
+    if (seen.has(gram)) duplicates++;
+    else seen.add(gram);
   }
-
-  return Math.round((duplicates / totalNgrams) * 1000) / 1000;
+  return duplicates / totalNgrams;
 }
 
 /**
- * Computes punctuation diversity and frequency per token.
+ * Repeated trigram share, length-independent: the mean share per 300-word window.
  */
-function computePunctuationProfile(text: string, tokenCount: number): { diversity: number; count: number } {
-  if (tokenCount === 0) return { diversity: 0, count: 0 };
-  // Count expressive/rhetorical punctuation: semicolons, colons, em-dashes, brackets, question marks
-  const expressiveMarks = text.match(/[;:\u2014\u2013()[\]?!]/g) || [];
-  const diversity = Math.round((expressiveMarks.length / tokenCount) * 10000) / 10000;
-  return { diversity, count: expressiveMarks.length };
+function computeNgramRepetition(words: string[], n: number = 3): number {
+  if (words.length < n + 1) return 0;
+  const ws = windowsOf(words, 300);
+  const mean = ws.reduce((acc, w) => acc + trigramRepetition(w, n), 0) / ws.length;
+  return Math.round(mean * 1000) / 1000;
+}
+
+/**
+ * Computes expressive punctuation frequency per token.
+ */
+function computePunctuationProfile(text: string, tokenCount: number): { perToken: number; count: number } {
+  if (tokenCount === 0) return { perToken: 0, count: 0 };
+  // Expressive/rhetorical punctuation: semicolons, colons, dashes, brackets, question and exclamation marks
+  const expressiveMarks = text.match(/[;:—–()[\]?!]/g) || [];
+  const perToken = Math.round((expressiveMarks.length / tokenCount) * 10000) / 10000;
+  return { perToken, count: expressiveMarks.length };
 }
 
 /**
@@ -125,268 +147,186 @@ function computeFunctionWordDensity(words: string[]): number {
   return Math.round((fwCount / words.length) * 1000) / 1000;
 }
 
+const DESCRIPTIVE_NOTE =
+  'Reported for reference only; not used as authorship evidence because it did not separate human from AI text in the expected direction in an independent check.';
+
 /**
- * Evaluates statistical signals and calculates signal evidence and AI probability contributor.
- * Uses weighted combination reflecting empirical signal reliability.
+ * Computes the six stylometric measurements.
+ *
+ * Only two of them vote (sentence-length variance and expressive punctuation); the other four are
+ * descriptive and always carry direction 'neutral'. See config/thresholds.ts for the evidence.
+ *
+ * Returns the heuristic composite of the voting signals, the spread between them, and their
+ * agreement (|#ai - #human| / #voting).
  */
 function extractStatisticalSignals(text: string, words: string[]): {
   signals: SignalEvidence[];
   compositeScore: number;
+  spread: number;
+  agreement: number;
 } {
   const signals: SignalEvidence[] = [];
-  const signalScores: { score: number; weight: number }[] = [];
+  const votes: { score: number; weight: number; direction: 'human' | 'ai' | 'neutral' }[] = [];
 
-  // 1. Sentence-length variance (Burstiness, weight: 1.0 - strongest single stylometric signal)
+  // 1. Sentence-length variance (votes)
   const { variance } = computeSentenceLengthVariance(text);
   const vHuman = THRESHOLDS.sentenceLengthVariance.value.humanThreshold;
   const vAi = THRESHOLDS.sentenceLengthVariance.value.aiThreshold;
+  const vBench = `>= ${vHuman}: human-like variation; <= ${vAi}: uniform, machine-like pacing (uncalibrated)`;
   if (variance === -1) {
     signals.push({
       name: 'sentence_length_variance',
       value: -1,
       direction: 'neutral',
-      reason: 'Insufficient sentence diversity to compute variance (single-sentence document).',
-      benchmark: '>= 2 sentences required to compute burstiness',
+      reason: 'Insufficient sentence diversity to compute variance (fewer than two sentences).',
+      benchmark: '>= 2 sentences required',
       provisionalScore: 0.5,
     });
-    signalScores.push({ score: 0.5, weight: 1.0 });
+    votes.push({ score: 0.5, weight: 1.0, direction: 'neutral' });
   } else if (variance >= vHuman) {
     signals.push({
       name: 'sentence_length_variance',
       value: variance,
       direction: 'human',
-      reason: `High sentence-length variance (${variance}) indicates natural human syntactic burstiness.`,
-      benchmark: `> ${vHuman} suggests human variation; < ${vAi} suggests machine pacing`,
-      provisionalScore: 0.2,
+      reason: `High sentence-length variance (${variance}): sentence lengths vary a lot, which is more typical of human writing.`,
+      benchmark: vBench,
+      provisionalScore: 0.25,
     });
-    signalScores.push({ score: 0.2, weight: 1.0 });
+    votes.push({ score: 0.25, weight: 1.0, direction: 'human' });
   } else if (variance <= vAi) {
     signals.push({
       name: 'sentence_length_variance',
       value: variance,
       direction: 'ai',
-      reason: `Low sentence-length variance (${variance}) indicates uniform machine-generated sentence lengths.`,
-      benchmark: `> ${vHuman} suggests human variation; < ${vAi} suggests machine pacing`,
-      provisionalScore: 0.8,
+      reason: `Low sentence-length variance (${variance}): sentence lengths are uniform, which is more typical of LLM output (and of some formal human genres).`,
+      benchmark: vBench,
+      provisionalScore: 0.75,
     });
-    signalScores.push({ score: 0.8, weight: 1.0 });
+    votes.push({ score: 0.75, weight: 1.0, direction: 'ai' });
   } else {
     signals.push({
       name: 'sentence_length_variance',
       value: variance,
       direction: 'neutral',
-      reason: `Moderate sentence-length variance (${variance}) falls within the mixed transition range.`,
-      benchmark: `> ${vHuman} suggests human variation; < ${vAi} suggests machine pacing`,
+      reason: `Moderate sentence-length variance (${variance}).`,
+      benchmark: vBench,
       provisionalScore: 0.5,
     });
-    signalScores.push({ score: 0.5, weight: 1.0 });
+    votes.push({ score: 0.5, weight: 1.0, direction: 'neutral' });
   }
 
-  // 2. Type-Token Ratio (Lexical Diversity with MATTR, weight: 0.8)
-  const ttr = computeTypeTokenRatio(words);
-  const ttrHuman = THRESHOLDS.typeTokenRatio.value.humanThreshold;
-  const ttrAi = THRESHOLDS.typeTokenRatio.value.aiThreshold;
-  if (ttr >= ttrHuman) {
-    signals.push({
-      name: 'type_token_ratio',
-      value: ttr,
-      direction: 'human',
-      reason: `High vocabulary richness (TTR: ${ttr}) reflects wide lexical selection.`,
-      benchmark: `> ${ttrHuman} suggests diverse vocabulary; < ${ttrAi} suggests repetition`,
-      provisionalScore: 0.25,
-    });
-    signalScores.push({ score: 0.25, weight: 0.8 });
-  } else if (ttr <= ttrAi) {
-    signals.push({
-      name: 'type_token_ratio',
-      value: ttr,
-      direction: 'ai',
-      reason: `Constrained vocabulary diversity (TTR: ${ttr}) reflects recurrent lexical patterns.`,
-      benchmark: `> ${ttrHuman} suggests diverse vocabulary; < ${ttrAi} suggests repetition`,
-      provisionalScore: 0.75,
-    });
-    signalScores.push({ score: 0.75, weight: 0.8 });
-  } else {
-    signals.push({
-      name: 'type_token_ratio',
-      value: ttr,
-      direction: 'neutral',
-      reason: `Moderate vocabulary diversity (TTR: ${ttr}).`,
-      benchmark: `> ${ttrHuman} suggests diverse vocabulary; < ${ttrAi} suggests repetition`,
-      provisionalScore: 0.5,
-    });
-    signalScores.push({ score: 0.5, weight: 0.8 });
-  }
-
-  // 3. Hapax Rate (Length-normalized unique single-use words, weight: 0.8)
-  const hapax = computeHapaxRate(words);
-  const hHuman = THRESHOLDS.hapaxRate.value.humanThreshold;
-  const hAi = THRESHOLDS.hapaxRate.value.aiThreshold;
-  if (hapax >= hHuman) {
-    signals.push({
-      name: 'hapax_legomena_rate',
-      value: hapax,
-      direction: 'human',
-      reason: `High single-occurrence word frequency (${hapax}) reflects creative, idiosyncratic word usage.`,
-      benchmark: `> ${hHuman} suggests natural Zipf distribution; < ${hAi} suggests common-token convergence`,
-      provisionalScore: 0.25,
-    });
-    signalScores.push({ score: 0.25, weight: 0.8 });
-  } else if (hapax <= hAi) {
-    signals.push({
-      name: 'hapax_legomena_rate',
-      value: hapax,
-      direction: 'ai',
-      reason: `Low single-occurrence rate (${hapax}) indicates preference for high-probability general vocabulary.`,
-      benchmark: `> ${hHuman} suggests natural Zipf distribution; < ${hAi} suggests common-token convergence`,
-      provisionalScore: 0.75,
-    });
-    signalScores.push({ score: 0.75, weight: 0.8 });
-  } else {
-    signals.push({
-      name: 'hapax_legomena_rate',
-      value: hapax,
-      direction: 'neutral',
-      reason: `Moderate single-occurrence word rate (${hapax}).`,
-      benchmark: `> ${hHuman} suggests natural Zipf distribution; < ${hAi} suggests common-token convergence`,
-      provisionalScore: 0.5,
-    });
-    signalScores.push({ score: 0.5, weight: 0.8 });
-  }
-
-  // 4. N-Gram Repetition (3-gram duplicates, weight: 1.0)
-  const ngramRep = computeNgramRepetition(words, 3);
-  const ngHuman = THRESHOLDS.ngramRepetition.value.humanThreshold;
-  const ngAi = THRESHOLDS.ngramRepetition.value.aiThreshold;
-  if (ngramRep >= ngAi) {
-    signals.push({
-      name: 'ngram_repetition',
-      value: ngramRep,
-      direction: 'ai',
-      reason: `Elevated 3-gram repetition (${ngramRep}) indicates recycled transition templates.`,
-      benchmark: `< ${ngHuman} indicates unique phrasing; > ${ngAi} indicates formulaic transitions`,
-      provisionalScore: 0.8,
-    });
-    signalScores.push({ score: 0.8, weight: 1.0 });
-  } else if (ngramRep <= ngHuman) {
-    signals.push({
-      name: 'ngram_repetition',
-      value: ngramRep,
-      direction: 'human',
-      reason: `Low 3-gram repetition (${ngramRep}) reflects varied, unformulaic phrasing.`,
-      benchmark: `< ${ngHuman} indicates unique phrasing; > ${ngAi} indicates formulaic transitions`,
-      provisionalScore: 0.2,
-    });
-    signalScores.push({ score: 0.2, weight: 1.0 });
-  } else {
-    signals.push({
-      name: 'ngram_repetition',
-      value: ngramRep,
-      direction: 'neutral',
-      reason: `Moderate phrase repetition (${ngramRep}).`,
-      benchmark: `< ${ngHuman} indicates unique phrasing; > ${ngAi} indicates formulaic transitions`,
-      provisionalScore: 0.5,
-    });
-    signalScores.push({ score: 0.5, weight: 1.0 });
-  }
-
-  // 5. Punctuation Profile (Diversity & frequency, weight: 0.6)
+  // 2. Expressive punctuation per token (votes)
   const punct = computePunctuationProfile(text, words.length);
   const puncHuman = THRESHOLDS.punctuationDiversity.value.humanThreshold;
   const puncAi = THRESHOLDS.punctuationDiversity.value.aiThreshold;
-  if (punct.diversity >= puncHuman) {
+  const pBench = `>= ${puncHuman}: varied rhetorical punctuation; <= ${puncAi}: flat punctuation (uncalibrated)`;
+  if (punct.perToken >= puncHuman) {
     signals.push({
       name: 'punctuation_profile',
-      value: punct.diversity,
+      value: punct.perToken,
       direction: 'human',
-      reason: `Diverse expressive punctuation marks (${punct.count} marks, ${punct.diversity} per token) indicate human rhetorical rhythm.`,
-      benchmark: `> ${puncHuman} suggests diverse rhetorical markers; < ${puncAi} indicates flat punctuation`,
+      reason: `Frequent expressive punctuation (${punct.count} marks, ${punct.perToken} per token).`,
+      benchmark: pBench,
       provisionalScore: 0.3,
     });
-    signalScores.push({ score: 0.3, weight: 0.6 });
-  } else if (punct.diversity <= puncAi) {
+    votes.push({ score: 0.3, weight: 0.6, direction: 'human' });
+  } else if (punct.perToken <= puncAi) {
     signals.push({
       name: 'punctuation_profile',
-      value: punct.diversity,
+      value: punct.perToken,
       direction: 'ai',
-      reason: `Monotone punctuation profile (${punct.count} expressive marks) with sparse rhetorical cadence.`,
-      benchmark: `> ${puncHuman} suggests diverse rhetorical markers; < ${puncAi} indicates flat punctuation`,
+      reason: `Sparse expressive punctuation (${punct.count} marks, ${punct.perToken} per token).`,
+      benchmark: pBench,
       provisionalScore: 0.7,
     });
-    signalScores.push({ score: 0.7, weight: 0.6 });
+    votes.push({ score: 0.7, weight: 0.6, direction: 'ai' });
   } else {
     signals.push({
       name: 'punctuation_profile',
-      value: punct.diversity,
+      value: punct.perToken,
       direction: 'neutral',
-      reason: `Standard punctuation distribution (${punct.diversity} per token).`,
-      benchmark: `> ${puncHuman} suggests diverse rhetorical markers; < ${puncAi} indicates flat punctuation`,
+      reason: `Moderate expressive punctuation (${punct.perToken} per token).`,
+      benchmark: pBench,
       provisionalScore: 0.5,
     });
-    signalScores.push({ score: 0.5, weight: 0.6 });
+    votes.push({ score: 0.5, weight: 0.6, direction: 'neutral' });
   }
 
-  // 6. Function Word Profile (Calibrated disjoint bands, weight: 0.5)
+  // 3-6. Descriptive measurements (never vote)
+  const ttr = computeTypeTokenRatio(words);
+  signals.push({
+    name: 'type_token_ratio',
+    value: ttr,
+    direction: 'neutral',
+    reason: `Moving-average type-token ratio (window 50): ${ttr}. ${DESCRIPTIVE_NOTE}`,
+    benchmark: 'Descriptive only',
+  });
+
+  const hapax = computeHapaxRate(words);
+  signals.push({
+    name: 'hapax_legomena_rate',
+    value: hapax,
+    direction: 'neutral',
+    reason: `Share of once-only words per 500-word window: ${hapax}. ${DESCRIPTIVE_NOTE}`,
+    benchmark: 'Descriptive only',
+  });
+
+  const ngramRep = computeNgramRepetition(words, 3);
+  signals.push({
+    name: 'ngram_repetition',
+    value: ngramRep,
+    direction: 'neutral',
+    reason: `Share of repeated 3-word sequences per 300-word window: ${ngramRep}. ${DESCRIPTIVE_NOTE}`,
+    benchmark: 'Descriptive only',
+  });
+
   const fwDensity = computeFunctionWordDensity(words);
-  const roundedFw = Math.round(fwDensity * 100) / 100;
-  const aiRange = THRESHOLDS.functionWordDensity.value.aiTypicalRange;
-  const humanRange = THRESHOLDS.functionWordDensity.value.humanRange;
+  signals.push({
+    name: 'function_word_profile',
+    value: fwDensity,
+    direction: 'neutral',
+    reason: `Share of common function words: ${fwDensity}. ${DESCRIPTIVE_NOTE}`,
+    benchmark: 'Descriptive only',
+  });
 
-  if (roundedFw < humanRange[0] || roundedFw > humanRange[1]) {
-    signals.push({
-      name: 'function_word_profile',
-      value: fwDensity,
-      direction: 'neutral',
-      reason: `Function word density (${fwDensity}) falls outside typical distribution bands (< ${humanRange[0]} or > ${humanRange[1]}).`,
-      benchmark: `Human range: [${humanRange[0]}, ${humanRange[1]}]; AI typical: [${aiRange[0]}, ${aiRange[1]}]`,
-      provisionalScore: 0.5,
-    });
-    signalScores.push({ score: 0.5, weight: 0.5 });
-  } else if (roundedFw >= aiRange[0] && roundedFw <= aiRange[1]) {
-    signals.push({
-      name: 'function_word_profile',
-      value: fwDensity,
-      direction: 'ai',
-      reason: `Function word density (${fwDensity}) aligns closely with typical language model token distributions (42%–48%).`,
-      benchmark: `Machine text frequently clusters between ${aiRange[0]} and ${aiRange[1]}`,
-      provisionalScore: 0.65,
-    });
-    signalScores.push({ score: 0.65, weight: 0.5 });
-  } else {
-    signals.push({
-      name: 'function_word_profile',
-      value: fwDensity,
-      direction: 'human',
-      reason: `Function word density (${fwDensity}) departs from tight model averages, demonstrating authorial variability.`,
-      benchmark: `Human range: [${humanRange[0]}, ${humanRange[1]}]; AI typical: [${aiRange[0]}, ${aiRange[1]}]`,
-      provisionalScore: 0.35,
-    });
-    signalScores.push({ score: 0.35, weight: 0.5 });
-  }
-
-  // Composite weighted average of signal scores reflecting empirical signal reliability
-  const totalWeight = signalScores.reduce((acc, s) => acc + s.weight, 0);
+  const totalWeight = votes.reduce((acc, v) => acc + v.weight, 0);
   const compositeScore =
-    totalWeight > 0
-      ? signalScores.reduce((acc, s) => acc + s.score * s.weight, 0) / totalWeight
-      : 0.5;
+    totalWeight > 0 ? votes.reduce((acc, v) => acc + v.score * v.weight, 0) / totalWeight : 0.5;
+  const scores = votes.map((v) => v.score);
+  const spread = Math.max(...scores) - Math.min(...scores);
+  const aiVotes = votes.filter((v) => v.direction === 'ai').length;
+  const humanVotes = votes.filter((v) => v.direction === 'human').length;
+  const agreement = votes.length > 0 ? Math.abs(aiVotes - humanVotes) / votes.length : 0;
 
-  return { signals, compositeScore: Math.round(compositeScore * 1000) / 1000 };
+  return {
+    signals,
+    compositeScore: Math.round(compositeScore * 1000) / 1000,
+    spread,
+    agreement: Math.round(agreement * 100) / 100,
+  };
 }
 
 /**
- * Maps probability range to tiered classification label according to design tokens.
+ * Builds a heuristic score band around the composite. The band widens with disagreement between the
+ * voting signals (half their spread) on top of a fixed base margin. It is not a statistical interval.
  */
-function deriveTierLabel(low: number, high: number): DetectionLabel {
+function scoreBand(composite: number, spread: number, baseMargin: number): [number, number] {
+  const margin = baseMargin + spread / 2;
+  const low = Math.max(0, Math.round((composite - margin) * 100) / 100);
+  const high = Math.min(1, Math.round((composite + margin) * 100) / 100);
+  return [low, high];
+}
+
+/**
+ * Maps a score band to a verdict. Only used if ENGINE_A_ISSUES_VERDICTS is switched on after
+ * calibration; otherwise Engine A returns 'Not classified'.
+ */
+function deriveLabel(low: number, high: number): DetectionLabel {
+  if (!ENGINE_A_ISSUES_VERDICTS) return 'Not classified';
   const midpoint = (low + high) / 2;
   const tiers = THRESHOLDS.scoreTiers.value;
-
-  if (midpoint <= tiers.likelyHumanMax && high <= 0.45) {
-    return 'Likely human';
-  }
-  if (midpoint >= tiers.likelyAiMin && low >= 0.55) {
-    return 'Likely AI-assisted';
-  }
+  if (midpoint <= tiers.likelyHumanMax && high <= 0.45) return 'Likely human';
+  if (midpoint >= tiers.likelyAiMin && low >= 0.55) return 'Likely AI-assisted';
   return 'Mixed / uncertain';
 }
 
@@ -397,7 +337,7 @@ export const engineA: DetectorEngine = {
   id: 'engine-a-statistical',
   name: 'Engine A — Statistical Linguistic Proxies',
   description:
-    'Heuristic multi-signal analyzer evaluating sentence-length burstiness, lexical diversity, hapax rate, n-gram repetition, and function word distributions.',
+    'Descriptive stylometry: sentence-length variance, expressive punctuation, lexical diversity, hapax rate, trigram repetition and function-word density. Issues no authorship verdict until calibrated.',
 
   async analyze(text: string): Promise<DetectionResult> {
     const totalWords = tokenizeWords(text);
@@ -443,16 +383,12 @@ export const engineA: DetectorEngine = {
     }
 
     // 1. Compute document-level signals
-    const { signals, compositeScore } = extractStatisticalSignals(text, totalWords);
+    const { signals, compositeScore, spread, agreement } = extractStatisticalSignals(text, totalWords);
 
-    // 2. Establish probabilistic range [low, high] with calibrated ±0.08 margin of uncertainty for document level
-    const margin = 0.08;
-    const scoreLow = Math.max(0.0, Math.round((compositeScore - margin) * 100) / 100);
-    const scoreHigh = Math.min(1.0, Math.round((compositeScore + margin) * 100) / 100);
-    const scoreRange: [number, number] = [scoreLow, scoreHigh];
-
-    const label = deriveTierLabel(scoreLow, scoreHigh);
-    const confidence = Math.min(0.85, Math.max(0.4, 1.0 - (scoreHigh - scoreLow)));
+    // 2. Heuristic score band (not a probability) and signal agreement (not a statistical confidence)
+    const scoreRange = scoreBand(compositeScore, spread, 0.05);
+    const label = deriveLabel(scoreRange[0], scoreRange[1]);
+    const confidence = agreement;
 
     // 3. Process paragraphs individually
     const rawParagraphs = splitParagraphs(text);
@@ -481,16 +417,15 @@ export const engineA: DetectorEngine = {
       }
 
       const pExtraction = extractStatisticalSignals(p.text, pWords);
-      // Paragraph level uses wider ±0.10 margin due to smaller token sample sizes and higher statistical variance
-      const pLow = Math.max(0.0, Math.round((pExtraction.compositeScore - 0.1) * 100) / 100);
-      const pHigh = Math.min(1.0, Math.round((pExtraction.compositeScore + 0.1) * 100) / 100);
+      // Paragraphs use a wider base margin: fewer sentences, noisier measurements
+      const [pLow, pHigh] = scoreBand(pExtraction.compositeScore, pExtraction.spread, 0.1);
 
       return {
         text: p.text,
         index: p.index,
         wordCount: pWords.length,
         score: [pLow, pHigh] as [number, number],
-        label: deriveTierLabel(pLow, pHigh),
+        label: deriveLabel(pLow, pHigh),
         signals: pExtraction.signals,
       };
     });
@@ -499,12 +434,16 @@ export const engineA: DetectorEngine = {
     const result: DetectionResult = {
       score: scoreRange,
       label,
-      confidence: Math.round(confidence * 100) / 100,
+      confidence,
       evidence: signals,
       paragraphs,
       limitations: [
-        'Heuristic statistical proxies only: statistical variance does not prove or disprove AI generation.',
-        'Provisional thresholds: calibrated on preliminary stylometry literature, not clinically or forensically validated.',
+        ...(ENGINE_A_ISSUES_VERDICTS
+          ? []
+          : [
+              'No authorship verdict: these thresholds have not been calibrated on labelled data, and an independent check found the original rules could not tell AI text from human text. The measurements are shown as descriptive stylometry only.',
+            ]),
+        'The score band is a heuristic summary of two signals (sentence-length variance and expressive punctuation). It is not a probability, and "signal agreement" is not a statistical confidence.',
         'Known failure cases: formal academic prose, non-native English (ESL), heavily edited AI text, or short texts can trigger false signals.',
         'Probabilistic indicator: must never be the sole basis for disciplinary or academic integrity determinations.',
       ],

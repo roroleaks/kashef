@@ -7,6 +7,29 @@ import {
 } from './types';
 import { THRESHOLDS } from './config/thresholds';
 
+function isDecisive(label: DetectionLabel): boolean {
+  return label !== 'Insufficient evidence' && label !== 'Not classified';
+}
+
+/**
+ * Merges evidence from several engines, de-duplicating by engine, signal name and direction.
+ */
+function mergeEvidence(results: DetectionResult[]): SignalEvidence[] {
+  const merged: SignalEvidence[] = [];
+  const seen = new Set<string>();
+  for (const r of results) {
+    const enginePrefix = r.engineId || 'unknown';
+    for (const ev of r.evidence) {
+      const key = `${enginePrefix}:${ev.name}:${ev.direction}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push({ ...ev });
+      }
+    }
+  }
+  return merged;
+}
+
 /**
  * Combines multiple detector engine outputs into a consolidated probabilistic assessment.
  *
@@ -39,8 +62,27 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
       ? 'Engines produced different paragraph segmentations; paragraph-level combination may be unreliable.'
       : null;
 
-  // Filter out engines that returned 'Insufficient evidence'
-  const decisiveResults = results.filter((r) => r.label !== 'Insufficient evidence');
+  // Engines that issued no verdict ('Insufficient evidence' or descriptive-only 'Not classified')
+  // do not take part in the verdict.
+  const decisiveResults = results.filter((r) => isDecisive(r.label));
+  const descriptiveResults = results.filter((r) => r.label === 'Not classified');
+
+  // No verdict anywhere, but at least one engine measured the text: return its descriptive result
+  if (decisiveResults.length === 0 && descriptiveResults.length > 0) {
+    const base = descriptiveResults[0];
+    const limitationsSet = new Set<string>(base.limitations);
+    for (const r of results) {
+      if (r !== base) for (const lim of r.limitations) limitationsSet.add(lim);
+    }
+    if (paragraphDiscrepancyWarning) limitationsSet.add(paragraphDiscrepancyWarning);
+    return DetectionResultSchema.parse({
+      ...base,
+      evidence: mergeEvidence(results),
+      limitations: Array.from(limitationsSet),
+      engineId: `ensemble(${results.map((r) => r.engineId || 'unknown').join('+')})`,
+      timestamp: new Date().toISOString(),
+    });
+  }
 
   // If ALL engines returned insufficient evidence, return unified insufficient result
   if (decisiveResults.length === 0) {
@@ -67,13 +109,15 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
     return DetectionResultSchema.parse(insufficientResult);
   }
 
-  // If only one decisive engine remains, carry its analysis with notes on excluded engines
+  // If only one decisive engine remains, carry its verdict with notes on excluded engines.
+  // Descriptive measurements from non-voting engines are kept in the evidence list.
   if (decisiveResults.length === 1) {
     const single = decisiveResults[0];
     const excludedCount = results.length - 1;
     const limitations = [
       ...single.limitations,
-      `${excludedCount} engine(s) returned insufficient evidence and were excluded from the combination.`,
+      ...descriptiveResults.flatMap((r) => r.limitations),
+      `${excludedCount} engine(s) issued no verdict and were excluded from the combined verdict.`,
     ];
     if (paragraphDiscrepancyWarning) {
       limitations.push(paragraphDiscrepancyWarning);
@@ -81,6 +125,7 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
 
     const singleResult: DetectionResult = {
       ...single,
+      evidence: mergeEvidence([single, ...descriptiveResults]),
       limitations: Array.from(new Set(limitations)),
       engineId: `ensemble(${results.map((r) => r.engineId || 'unknown').join('+')})`,
       timestamp: new Date().toISOString(),
@@ -130,22 +175,7 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
   }
 
   // 4. Merge evidence signals from all engines preserving per-engine perspectives
-  const combinedEvidence: SignalEvidence[] = [];
-  const seenSignals = new Set<string>();
-
-  for (const r of results) {
-    const enginePrefix = r.engineId || 'unknown';
-    for (const ev of r.evidence) {
-      const key = `${enginePrefix}:${ev.name}:${ev.direction}`;
-      if (!seenSignals.has(key)) {
-        seenSignals.add(key);
-        combinedEvidence.push({
-          ...ev,
-          name: ev.name,
-        });
-      }
-    }
-  }
+  const combinedEvidence = mergeEvidence(results);
 
   // 5. Merge paragraphs by index
   const paragraphCount = Math.max(...results.map((r) => r.paragraphs.length));
@@ -154,7 +184,7 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
   for (let idx = 0; idx < paragraphCount; idx++) {
     const matchingParas = decisiveResults
       .map((r) => r.paragraphs[idx])
-      .filter((p): p is ParagraphAnalysis => p !== undefined && p.label !== 'Insufficient evidence');
+      .filter((p): p is ParagraphAnalysis => p !== undefined && isDecisive(p.label));
 
     if (matchingParas.length === 0) {
       // Fallback to any matching paragraph if none were decisive
@@ -218,7 +248,7 @@ export function combineResults(results: DetectionResult[]): DetectionResult {
   if (results.length > decisiveResults.length) {
     const excludedCount = results.length - decisiveResults.length;
     limitationsSet.add(
-      `${excludedCount} engine(s) returned insufficient evidence and were excluded from the combination.`
+      `${excludedCount} engine(s) issued no verdict and were excluded from the combined verdict.`
     );
   }
 
