@@ -3,6 +3,7 @@ import Image from 'next/image';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { InputTabs } from '@/components/InputTabs';
+import { AppQrCode } from '@/components/AppQrCode';
 import { BarChart2, Layers, Download, ShieldCheck } from 'lucide-react';
 
 function AuthorCard({ className = '' }: { className?: string }) {
@@ -66,7 +67,10 @@ export default function Home() {
           </div>
 
           {/* Author card: beside the hero on desktop; below the input on mobile so the input comes first */}
-          <AuthorCard className="hidden md:flex self-center" />
+          <div className="hidden md:flex flex-col gap-3 self-center shrink-0">
+            <AuthorCard className="flex" />
+            <AppQrCode className="flex" />
+          </div>
         </div>
 
         {/* Input Interface */}
